@@ -3,8 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DocChase — Document autopilot for small tax firms</title>
-  <meta name="description" content="DocChase builds a per-client document checklist, reminds clients only about what is still missing, and gives a small firm one pipeline from request to filed.">
+  <title>DocChase — Document collection for small tax firms</title>
+  <meta name="description" content="DocChase builds a per-client checklist and reminds a client only about missing documents. Start with your own client CSV, or explore the sample firm.">
+  <link rel="canonical" href="https://shelly6243346.github.io/docchase/">
+  <meta property="og:site_name" content="DocChase">
+  <meta property="og:title" content="DocChase — Document collection for small tax firms">
+  <meta property="og:description" content="Per-client checklists for small accounting and tax firms. Start with your own client CSV, or explore the sample firm. Runs in the browser.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://shelly6243346.github.io/docchase/">
+  <meta property="og:image" content="https://shelly6243346.github.io/docchase/docs/screenshot.png">
+  <meta property="og:image:alt" content="DocChase dashboard for a small tax firm, with checklist progress and the days left until the filing deadline.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="DocChase — Document collection for small tax firms">
+  <meta name="twitter:description" content="Per-client checklists for small accounting and tax firms. Start with your own client CSV, or explore the sample firm. Runs in the browser.">
+  <meta name="twitter:image" content="https://shelly6243346.github.io/docchase/docs/screenshot.png">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,520;9..144,640&family=Outfit:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,520;9..144,640&family=Outfit:wght@400;500;600;700&display=swap"></noscript>
@@ -25,7 +37,7 @@
       <a href="#method">How it works</a>
       <a href="#pricing">Pricing</a>
       <a href="#faq">FAQ</a>
-      <a class="btn btn-primary" href="app/index.html">Open the prototype</a>
+      <a class="btn btn-primary" href="app/index.html">Open the app</a>
     </nav>
   </header>
 
@@ -36,10 +48,10 @@
         <h1>Stop chasing documents. Start the return.</h1>
         <p class="hero-copy">DocChase is the document autopilot for small accounting, bookkeeping, and tax-prep firms. It builds each client's checklist from last year, reminds them only about what is still missing, and stops the moment the file arrives.</p>
         <div class="hero-actions">
-          <a class="btn btn-primary" href="app/index.html">Open the prototype</a>
-          <a class="btn btn-secondary" href="#waitlist">Join the waitlist</a>
+          <a class="btn btn-primary" href="app/index.html#setup">Start with your client list</a>
+          <a class="btn btn-secondary" href="app/index.html">Explore the sample firm</a>
         </div>
-        <p class="fine">A working front-end prototype. Sample clients are fictional. Classification and reminders are simulated, and nothing is emailed.</p>
+        <p class="fine">Start now in the browser. Import your own client CSV, or open the fictional Oster &amp; Lane firm and click through a season. <a href="#waitlist">Join the waitlist</a> if you want a note when messages send themselves. Classification is still simulated, and this site does not send email.</p>
       </div>
       <aside class="mock" aria-label="Illustrative checklist">
         <p class="mock-kicker">Example · fictional client</p>
@@ -96,7 +108,7 @@
         <div>
           <p class="section-kicker">Product</p>
           <h2>A checklist that shrinks itself.</h2>
-          <p class="intro">DocChase sits in front of preparation. It does not file the return. It gets the firm to a complete file without another round of phone tag.</p>
+          <p class="intro">DocChase sits in front of preparation. It does not file the return. It gets the firm to a complete file without another round of phone tag. Set the firm up and import a client CSV today, or explore the sample firm first.</p>
         </div>
         <div class="features">
           <article class="feature">
@@ -105,7 +117,7 @@
           </article>
           <article class="feature">
             <h3>Reminders that list only the gaps</h3>
-            <p>Each note names what is still open. When the last item matches, the cadence stops. No one is nudged for a document the firm already has.</p>
+            <p>Each note names what is still open. Copy it, open it in your email, or print the checklist. When the last item matches, the cadence stops.</p>
           </article>
           <article class="feature">
             <h3>One upload link per checklist</h3>
@@ -176,7 +188,7 @@
             <li>Email and text reminders</li>
             <li>Wrong-year flags</li>
           </ul>
-          <a class="btn btn-light" href="app/index.html">Open the prototype</a>
+          <a class="btn btn-light" href="app/index.html">Explore the sample firm</a>
         </article>
         <article class="tier">
           <h3>Practice</h3>
@@ -201,8 +213,12 @@
           <p>Small accounting, bookkeeping, and tax-prep firms, roughly 1 to 30 people, where partners and staff still chase source documents themselves.</p>
         </details>
         <details>
-          <summary>Does this prototype send email or text messages?</summary>
-          <p>No. Reminders are previews. The page says so. Changing the cadence only changes what the preview and the queue would do.</p>
+          <summary>Does this app send email or text messages?</summary>
+          <p>No. DocChase does not send email or text. On a client you can copy the reminder or open it in your own email program. The subject and the body list only what is still missing. Print uses your browser, including Save as PDF. Changing the cadence only changes the on-screen queue.</p>
+        </details>
+        <details>
+          <summary>Can a firm start with its own clients?</summary>
+          <p>Yes. Choose Set up your firm, enter the name, tax year, filing deadline, and preparers, then start with an empty list or keep the sample clients. On Clients, Import CSV reads a roster in this browser and Export CSV downloads the outstanding documents. Nothing is uploaded. Reset demo data in Settings restores the Oster &amp; Lane sample.</p>
         </details>
         <details>
           <summary>Is the matching real AI?</summary>
@@ -279,7 +295,7 @@
       <p>A prototype for small tax and bookkeeping firms. Sample people and prices are not real.</p>
     </div>
     <nav aria-label="Footer">
-      <a href="app/index.html">Prototype</a>
+      <a href="app/index.html">App</a>
       <a href="privacy.html">Privacy</a>
       <a href="terms.html">Terms</a>
     </nav>

@@ -260,7 +260,7 @@
   function reminderContent(client, firmName) {
     var lines = missingLines(client);
     var firm = firmName || "Your tax firm";
-    var first = String(client.name || "there").split(" ")[0];
+    var first = greetingName(client.name);
     if (!lines.length) {
       return {
         lines: [],
@@ -477,6 +477,427 @@
     return client.filing;
   }
 
+  function csvEscape(value) {
+    var text = value == null ? "" : String(value);
+    if (/[",\r\n]/.test(text)) return "\"" + text.replace(/"/g, "\"\"") + "\"";
+    return text;
+  }
+
+  function toCSV(rows) {
+    return rows.map(function (row) {
+      return row.map(csvEscape).join(",");
+    }).join("\r\n") + "\r\n";
+  }
+
+  function parseCSV(text) {
+    var src = String(text || "").replace(/^\uFEFF/, "");
+    var rows = [];
+    var row = [];
+    var field = "";
+    var inQuotes = false;
+    for (var i = 0; i < src.length; i += 1) {
+      var c = src.charAt(i);
+      if (inQuotes) {
+        if (c === "\"") {
+          if (src.charAt(i + 1) === "\"") {
+            field += "\"";
+            i += 1;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          field += c;
+        }
+      } else if (c === "\"") {
+        if (field.trim() === "") {
+          field = "";
+          inQuotes = true;
+        } else {
+          field += c;
+        }
+      } else if (c === ",") {
+        row.push(field);
+        field = "";
+      } else if (c === "\n" || c === "\r") {
+        if (c === "\r" && src.charAt(i + 1) === "\n") i += 1;
+        row.push(field);
+        field = "";
+        rows.push(row);
+        row = [];
+      } else {
+        field += c;
+      }
+    }
+    if (field.length || row.length) {
+      row.push(field);
+      rows.push(row);
+    }
+    return rows.filter(function (cells) {
+      return cells.some(function (cell) { return String(cell).trim() !== ""; });
+    });
+  }
+
+  var ENTITY_LISTS = {
+    "1040": [
+      ["w2", "Form W-2"],
+      ["int", "Form 1099-INT"],
+      ["div", "Form 1099-DIV"],
+      ["m1098", "Form 1098"],
+      ["charity", "Charitable receipts"]
+    ],
+    "schedule-c": [
+      ["nec", "Form 1099-NEC"],
+      ["k1099", "Form 1099-K"],
+      ["pnl", "Profit and loss"],
+      ["bank", "Bank statements"],
+      ["expenses", "Expense summary"]
+    ],
+    "1120-s": [
+      ["w2", "Officer Form W-2"],
+      ["pnl", "Profit and loss"],
+      ["bank", "Bank statements"],
+      ["expenses", "Expense summary"]
+    ],
+    "1065": [
+      ["pnl", "Profit and loss"],
+      ["bank", "Bank statements"],
+      ["k1", "Schedule K-1"],
+      ["expenses", "Expense summary"]
+    ],
+    "1041": [
+      ["int", "Form 1099-INT"],
+      ["div", "Form 1099-DIV"],
+      ["b", "Form 1099-B"],
+      ["k1", "Schedule K-1"]
+    ]
+  };
+
+  var ENTITY_TITLES = {
+    "1040": "Form 1040",
+    "schedule-c": "Schedule C",
+    "1120-s": "Form 1120-S",
+    "1065": "Form 1065",
+    "1041": "Form 1041"
+  };
+
+  function normalizeEntity(value) {
+    var raw = String(value || "").trim();
+    var v = raw.toLowerCase();
+    if (!v) return { key: "1040", known: false, blank: true };
+    if (/1120/.test(v) || /s[\s-]*corp/.test(v)) return { key: "1120-s", known: true, blank: false };
+    if (/1065/.test(v) || /partnership/.test(v)) return { key: "1065", known: true, blank: false };
+    if (/1041/.test(v) || /fiduciary/.test(v) || /\btrust\b/.test(v)) return { key: "1041", known: true, blank: false };
+    if (/schedule\s*c/.test(v) || /sole\s*prop/.test(v) || /disregarded/.test(v) || /self[\s-]*employ/.test(v) || /\bllc\b/.test(v)) {
+      return { key: "schedule-c", known: true, blank: false };
+    }
+    if (/1040/.test(v) || /individual/.test(v) || /\bsingle\b/.test(v) || /married/.test(v) || /head of household/.test(v) || /\bmfj\b/.test(v) || /joint/.test(v)) {
+      return { key: "1040", known: true, blank: false };
+    }
+    return { key: "1040", known: false, blank: false };
+  }
+
+  function compactForm(value) {
+    return String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  }
+
+  function mapDocName(raw) {
+    var original = String(raw || "").trim();
+    var payer = "";
+    var text = original;
+    var from = original.split(/\s+from\s+/i);
+    if (from.length >= 2) {
+      var left = from[0].trim();
+      var right = from.slice(1).join(" from ").trim();
+      if (left && right) {
+        text = left;
+        payer = right;
+      }
+    }
+    var rules = [
+      { re: /1098[\s-]*e|student[\s-]*loan/i, docType: "e1098", label: "Form 1098-E" },
+      { re: /1099[\s-]*nec/i, docType: "nec", label: "Form 1099-NEC" },
+      { re: /1099[\s-]*int/i, docType: "int", label: "Form 1099-INT" },
+      { re: /1099[\s-]*div|\bdividend/i, docType: "div", label: "Form 1099-DIV" },
+      { re: /1099[\s-]*b\b|brokerage/i, docType: "b", label: "Form 1099-B" },
+      { re: /1099[\s-]*r\b/i, docType: "r", label: "Form 1099-R" },
+      { re: /1099[\s-]*k\b/i, docType: "k1099", label: "Form 1099-K" },
+      { re: /ssa[\s-]*1099|social security/i, docType: "ssa", label: "SSA-1099" },
+      { re: /\b1098\b|mortgage/i, docType: "m1098", label: "Form 1098" },
+      { re: /\binterest\b/i, docType: "int", label: "Form 1099-INT" },
+      { re: /\bw[\s-]?2\b/i, docType: "w2", label: "Form W-2" },
+      { re: /\bk[\s-]?1\b/i, docType: "k1", label: "Schedule K-1" },
+      { re: /profit|p\s*&\s*l|income statement/i, docType: "pnl", label: "Profit and loss" },
+      { re: /bank statement/i, docType: "bank", label: "Bank statements" },
+      { re: /mileage/i, docType: "mileage", label: "Mileage log" },
+      { re: /child[\s-]*care|day[\s-]*care/i, docType: "care", label: "Childcare statement" },
+      { re: /charit|donat|contribution/i, docType: "charity", label: "Charitable receipts" },
+      { re: /property[\s-]*tax/i, docType: "property", label: "Property tax bill" },
+      { re: /expense/i, docType: "expenses", label: "Expense summary" }
+    ];
+    for (var i = 0; i < rules.length; i += 1) {
+      if (rules[i].re.test(text)) {
+        var canonical = rules[i].label;
+        var folded = compactForm(text);
+        var canon = compactForm(canonical);
+        var bare = folded === canon || folded === canon.replace(/^form/, "") || ("form" + folded) === canon;
+        return { docType: rules[i].docType, label: bare ? canonical : text, payer: payer };
+      }
+    }
+    return { docType: "other", label: text || original, payer: payer };
+  }
+
+  function splitDocs(value) {
+    return String(value || "").split(";").map(function (part) {
+      return part.trim();
+    }).filter(Boolean);
+  }
+
+  function blankItem(docType, label, payer) {
+    return {
+      docType: docType,
+      label: label,
+      payer: payer || "",
+      status: "missing",
+      file: null,
+      confidence: null,
+      detectedYear: null,
+      wrongYear: null
+    };
+  }
+
+  function templateItems(key) {
+    return (ENTITY_LISTS[key] || ENTITY_LISTS["1040"]).map(function (pair) {
+      return blankItem(pair[0], pair[1], "");
+    });
+  }
+
+  function headerIndex(headers) {
+    var map = {};
+    headers.forEach(function (header, index) {
+      var key = String(header || "").trim().toLowerCase().replace(/\s+/g, " ");
+      if (key && map[key] == null) map[key] = index;
+    });
+    function pick(names) {
+      for (var i = 0; i < names.length; i += 1) {
+        if (map[names[i]] != null) return map[names[i]];
+      }
+      return -1;
+    }
+    return {
+      name: pick(["client name", "name", "client"]),
+      email: pick(["email", "e-mail", "email address"]),
+      entity: pick(["entity type", "entity", "filing", "return type"]),
+      preparer: pick(["preparer", "preparer name", "assigned to"]),
+      docs: pick(["missing docs", "missing documents", "missing", "documents", "docs"])
+    };
+  }
+
+  function validEmail(value) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || ""));
+  }
+
+  function interpretRoster(csvText, options) {
+    options = options || {};
+    var existing = {};
+    (options.existingEmails || []).forEach(function (email) {
+      var key = String(email || "").trim().toLowerCase();
+      if (key) existing[key] = true;
+    });
+    var defaultPreparer = String(options.defaultPreparer || "").trim();
+    var table = parseCSV(csvText);
+    if (!table.length) return { error: "The file is empty.", rows: [] };
+    var cols = headerIndex(table[0]);
+    if (cols.name < 0 || cols.email < 0) {
+      return {
+        error: "The header row must include Client Name and Email. Use Client Name, Email, Entity Type, Preparer, and Missing Docs.",
+        rows: []
+      };
+    }
+    var seen = {};
+    var rows = [];
+    for (var r = 1; r < table.length; r += 1) {
+      var cells = table[r];
+      function cell(index) {
+        if (index < 0 || index >= cells.length || cells[index] == null) return "";
+        return String(cells[index]).trim();
+      }
+      var name = cell(cols.name);
+      var email = cell(cols.email);
+      var entityRaw = cols.entity < 0 ? "" : cell(cols.entity);
+      var preparerRaw = cols.preparer < 0 ? "" : cell(cols.preparer);
+      var docsRaw = cols.docs < 0 ? "" : cell(cols.docs);
+      var errors = [];
+      var warnings = [];
+      var notes = [];
+      var emailKey = email.toLowerCase();
+      if (!name) errors.push("Client name is required. This row will be skipped.");
+      if (!validEmail(email)) errors.push("Email is missing or not valid. This row will be skipped.");
+      else if (seen[emailKey]) errors.push("This email is repeated earlier in the file. This row will be skipped.");
+      else if (existing[emailKey]) errors.push("This email is already on the client list. This row will be skipped.");
+      if (validEmail(email)) seen[emailKey] = true;
+
+      var entity = normalizeEntity(entityRaw);
+      var docNames = splitDocs(docsRaw);
+      var items = [];
+      if (docNames.length) {
+        docNames.forEach(function (docName) {
+          var mapped = mapDocName(docName);
+          items.push(blankItem(mapped.docType, mapped.label, mapped.payer));
+        });
+        notes.push("Uses the Missing Docs column (" + items.length + (items.length === 1 ? " item)." : " items)."));
+      } else {
+        items = templateItems(entity.key);
+        if (entity.blank) warnings.push("Entity type is blank. A Form 1040 checklist will be used.");
+        else if (!entity.known) warnings.push("\"" + entityRaw + "\" is not a built-in checklist (1040, Schedule C, 1120-S, or 1065). A Form 1040 list will be used.");
+        else notes.push(ENTITY_TITLES[entity.key] + " checklist, " + items.length + " items.");
+      }
+      var preparer = preparerRaw;
+      if (!preparer) {
+        preparer = defaultPreparer || "Unassigned";
+        warnings.push(defaultPreparer
+          ? "Preparer is blank. Assigned to " + defaultPreparer + "."
+          : "Preparer is blank. Assigned to Unassigned.");
+      }
+      rows.push({
+        line: r + 1,
+        name: name,
+        email: email,
+        filing: entityRaw || "1040",
+        entityKey: entity.key,
+        preparer: preparer,
+        items: items,
+        errors: errors,
+        warnings: warnings,
+        notes: notes,
+        include: errors.length === 0
+      });
+    }
+    if (!rows.length) return { error: "The file has a header but no client rows.", rows: [] };
+    return { error: "", rows: rows };
+  }
+
+  function uniqueClientId(name, existing) {
+    var base = String(name || "client").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+    if (!base) base = "client";
+    var taken = {};
+    (existing || []).forEach(function (client) {
+      if (client && client.id) taken[client.id] = true;
+    });
+    if (!taken[base]) return base;
+    var n = 2;
+    while (taken[base + "-" + n]) n += 1;
+    return base + "-" + n;
+  }
+
+  function rosterClient(row, settings, existing, now) {
+    var today = now || new Date();
+    var id = uniqueClientId(row.name, existing);
+    var items = (row.items || []).map(function (item, index) {
+      var copy = blankItem(item.docType, item.label, item.payer);
+      copy.id = id + "-" + (index + 1);
+      return copy;
+    });
+    var fromDocs = (row.notes || []).some(function (note) {
+      return note.indexOf("Missing Docs") !== -1;
+    });
+    return {
+      id: id,
+      name: row.name,
+      entityName: "",
+      filing: row.filing || "1040",
+      email: row.email,
+      phone: "",
+      preparer: row.preparer || "Unassigned",
+      stage: "requested",
+      taxYear: Number(settings && settings.taxYear) || 2026,
+      requestedAt: formatISODate(today),
+      profile: fromDocs
+        ? "Imported from a client roster. The checklist is the Missing Docs list."
+        : "Imported from a client roster. The checklist was generated from the entity type.",
+      checklist: items,
+      sentReminders: [],
+      activity: [{
+        id: id + "-a1",
+        at: today.toISOString(),
+        text: "Imported from a CSV roster. " + items.length + (items.length === 1 ? " document is" : " documents are") + " outstanding."
+      }]
+    };
+  }
+
+  function sampleRosterCSV() {
+    return [
+      "Client Name,Email,Entity Type,Preparer,Missing Docs",
+      "\"Chen, Maya\",maya.chen@example.com,1040,Alicia Romero,\"W-2; 1099-INT; Charitable receipts\"",
+      "Jordan Hale,jordan.hale@example.com,Schedule C,Ben Cho,",
+      "\"Northwind Studio LLC\",sam.okonkwo@example.com,1120-S,Ben Cho,\"Officer W-2; Profit and loss; Schedule K-1\"",
+      "\"Cedar Wharf LP\",books@cedarwharf.example,1065,\"Ivers, Naomi\",",
+      ""
+    ].join("\r\n");
+  }
+
+  function exportRosterRows(clients) {
+    var rows = [[
+      "Client Name", "Email", "Entity Type", "Preparer", "Stage",
+      "Received", "Total", "Completion", "Missing Documents"
+    ]];
+    (clients || []).forEach(function (client) {
+      var got = receivedCount(client);
+      var total = (client.checklist || []).length;
+      var pct = total ? Math.round(got / total * 100) + "%" : "0%";
+      var missing = outstandingItems(client).map(function (item) {
+        return item.payer ? item.label + " — " + item.payer : item.label;
+      }).join("; ");
+      rows.push([
+        client.name || "",
+        client.email || "",
+        client.filing || "",
+        client.preparer || "",
+        stageLabel(client.stage),
+        String(got),
+        String(total),
+        pct,
+        missing
+      ]);
+    });
+    return rows;
+  }
+
+  function exportFilename(date) {
+    return "docchase-missing-docs-" + formatISODate(date || new Date()) + ".csv";
+  }
+
+  function greetingName(name) {
+    var text = String(name || "").trim();
+    if (!text) return "there";
+    var comma = text.split(",");
+    if (comma.length >= 2 && comma[1].trim()) return comma[1].trim().split(/\s+/)[0];
+    return text.split(/\s+/)[0];
+  }
+
+  function handoffMessage(client, firmName) {
+    var lines = missingLines(client);
+    var firm = String(firmName || "").trim() || "Your firm";
+    var year = client.taxYear;
+    var first = greetingName(client.name);
+    var subject = "Missing " + year + " tax documents — " + firm;
+    if (!lines.length) {
+      return { ready: false, lines: [], subject: subject, body: "" };
+    }
+    var bullets = lines.map(function (line) { return "• " + line; }).join("\n");
+    var body = [
+      "Hello " + first + ",",
+      "",
+      firm + " still needs these documents for your " + year + " return:",
+      "",
+      bullets,
+      "",
+      "This note lists only what is still missing. Once each item is in, you will not be asked for it again.",
+      "",
+      firm
+    ].join("\n");
+    return { ready: true, lines: lines, subject: subject, body: body };
+  }
+
   root.DocChase = {
     STAGES: STAGES,
     DOC_TYPES: DOC_TYPES,
@@ -495,6 +916,18 @@
     reminderContent: reminderContent,
     classifyFile: classifyFile,
     detectYear: detectYear,
-    clientMeta: clientMeta
+    clientMeta: clientMeta,
+    csvEscape: csvEscape,
+    toCSV: toCSV,
+    parseCSV: parseCSV,
+    normalizeEntity: normalizeEntity,
+    mapDocName: mapDocName,
+    interpretRoster: interpretRoster,
+    rosterClient: rosterClient,
+    sampleRosterCSV: sampleRosterCSV,
+    exportRosterRows: exportRosterRows,
+    exportFilename: exportFilename,
+    handoffMessage: handoffMessage,
+    greetingName: greetingName
   };
 })(typeof window !== "undefined" ? window : globalThis);

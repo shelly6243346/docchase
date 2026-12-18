@@ -282,11 +282,16 @@ input, select {
     z-index: 4;
   }
   .nav-toggle:checked ~ .site-nav { display: flex; }
+  .site-nav .btn { width: 100%; }
   .site-header { position: relative; }
   .step { min-height: 0; }
 }
 @media (max-width: 640px) {
   .wrap { width: min(1120px, calc(100% - 28px)); }
   .ledger li { grid-template-columns: 1fr; gap: 4px; }
-  .hero { padding-top: 18px; }
+  .hero { padding-top: 18px; gap: 28px; }
+  .hero-actions .btn { width: 100%; }
+  .waitlist { padding: 18px; border-radius: 20px; }
+  .site-footer { flex-direction: column; }
+  .mock-top { align-items: flex-start; }
 }

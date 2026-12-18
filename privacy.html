@@ -20,7 +20,7 @@
     </a>
     <nav class="site-nav" aria-label="Primary">
       <a href="index.html">Home</a>
-      <a class="btn btn-primary" href="app/index.html">Open the prototype</a>
+      <a class="btn btn-primary" href="app/index.html">Open the app</a>
     </nav>
   </header>
   <main id="main" class="wrap legal">
@@ -31,14 +31,15 @@
       <h2>What stays on this device</h2>
       <ul>
         <li>The waitlist form stores name, email, firm name, and firm size in local storage under <code>docchase.waitlist.v1</code>.</li>
-        <li>The app stores the sample firm, checklist changes, pipeline moves, reminder settings, firm name, and tax deadline under <code>docchase.demo.v1</code>.</li>
-        <li>Choosing a file in the upload portal uses the file name only. The prototype does not read or upload the contents.</li>
+        <li>The app stores the firm, preparers, tax year, filing deadline, clients, checklist changes, pipeline moves, and reminder settings under <code>docchase.demo.v1</code>.</li>
+        <li>Import CSV reads a file you choose and keeps the rows in that same local storage. Export CSV downloads a file to this computer. Neither one is uploaded.</li>
+        <li>Choosing a file in the upload portal uses the file name only. The app does not read or upload the contents.</li>
       </ul>
       <h2>What this prototype does not do</h2>
       <ul>
         <li>It does not create an account, set a cookie for tracking, or call an API.</li>
-        <li>It does not send email or text messages.</li>
-        <li>The twelve clients in the app are fictional and are here for demonstration.</li>
+        <li>It does not send email or text messages. Open in Email hands a draft to the mail program on this computer. Copy reminder uses the clipboard. DocChase never transmits the message.</li>
+        <li>The twelve clients in the sample firm are fictional and are here for demonstration. A roster you import is whatever you put in the file.</li>
       </ul>
       <h2>How to remove it</h2>
       <p>Use Reset demo data inside the app to restore the sample firm. Clear this site's local storage in the browser to remove the waitlist as well. Closing the tab does not send a copy anywhere, because there is nowhere to send it.</p>

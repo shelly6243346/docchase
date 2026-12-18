@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DocChase</title>
-  <meta name="description" content="DocChase prototype: per-client document checklists, simulated reminders, and a tax-season pipeline for a small firm.">
+  <meta name="description" content="DocChase checklists, reminder handoff, and a tax-season pipeline. Set up your firm in this browser or explore the sample firm.">
   <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,520;9..144,640&family=Outfit:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,520;9..144,640&family=Outfit:wght@400;500;600;700&display=swap"></noscript>
@@ -66,7 +66,10 @@
           <span class="chip chip-strong" id="deadline-chip">Deadline</span>
         </div>
       </header>
-      <p class="sample-banner" role="note">Sample data — fictional clients for demonstration</p>
+      <div class="sample-banner" id="sample-banner" role="note">
+        <p>Sample data — fictional clients for demonstration</p>
+        <button type="button" class="btn banner-btn" data-action="setup-open">Set up your firm</button>
+      </div>
       <p class="storage-note" id="storage-note" hidden role="status">This browser is blocking local storage. You can still use the prototype, but a refresh restores the sample firm.</p>
       <main id="view" class="view" tabindex="-1"></main>
     </div>
@@ -75,13 +78,8 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <div class="modal" id="modal" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-      <h2 id="modal-title">Reset demo data?</h2>
-      <p id="modal-body">This replaces clients, checklist matches, pipeline stages, reminder history, and firm settings in this browser with the original sample firm. The marketing waitlist on the landing page is left as-is.</p>
-      <div class="modal-actions">
-        <button type="button" class="btn btn-ghost" id="modal-cancel" data-action="modal-cancel">Cancel</button>
-        <button type="button" class="btn btn-danger" id="modal-confirm" data-action="modal-confirm">Reset demo data</button>
-      </div>
+    <div class="modal-card" id="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div id="modal-content"></div>
     </div>
   </div>
 

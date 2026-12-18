@@ -17,7 +17,9 @@
     portalId: "",
     portalName: "",
     lastMatch: null,
-    undo: null
+    undo: null,
+    modalKind: "",
+    csvParsed: null
   };
 
   function esc(value) {
@@ -43,6 +45,28 @@
     return structuredClone(window.DOCCHASE_SEED);
   }
 
+  function normalizeStored(parsed) {
+    var settings = parsed.settings;
+    var year = Number(settings.taxYear);
+    settings.taxYear = isFinite(year) && year >= 2000 && year <= 2100 ? year : 2026;
+    if (settings.mode !== "firm" && settings.mode !== "sample") settings.mode = "sample";
+    if (typeof settings.sampleClientsKept !== "boolean") settings.sampleClientsKept = false;
+    if (!Array.isArray(settings.preparers)) {
+      var seen = {};
+      settings.preparers = [];
+      (parsed.clients || []).forEach(function (client) {
+        if (client.preparer && !seen[client.preparer]) {
+          seen[client.preparer] = true;
+          settings.preparers.push(client.preparer);
+        }
+      });
+    }
+    settings.preparers = settings.preparers.map(function (name) {
+      return String(name || "").trim();
+    }).filter(Boolean);
+    return parsed;
+  }
+
   function load() {
     var seed = cloneSeed();
     if (!canStore()) {
@@ -56,9 +80,11 @@
         return seed;
       }
       var parsed = JSON.parse(raw);
-      if (!parsed || parsed.version !== 1 || !parsed.settings || !parsed.settings.cadence || !Array.isArray(parsed.clients) || !parsed.clients.length) {
+      if (!parsed || parsed.version !== 1 || !parsed.settings || !parsed.settings.cadence || !Array.isArray(parsed.clients)) {
         throw new Error("bad shape");
       }
+      normalizeStored(parsed);
+      if (!parsed.clients.length && parsed.settings.mode !== "firm") throw new Error("empty sample");
       return parsed;
     } catch (err) {
       try { localStorage.setItem(KEY, JSON.stringify(seed)); } catch (ignore) {}
@@ -87,7 +113,7 @@
       var client = state.clients[i];
       if (!DocChase.isComplete(client) && client.stage !== "filed") return client.id;
     }
-    return state.clients[0].id;
+    return state.clients.length ? state.clients[0].id : "";
   }
 
   function route() {
@@ -118,12 +144,13 @@
   function preparers() {
     var seen = {};
     var list = [];
-    state.clients.forEach(function (client) {
-      if (!seen[client.preparer]) {
-        seen[client.preparer] = true;
-        list.push(client.preparer);
-      }
-    });
+    function add(name) {
+      if (!name || seen[name]) return;
+      seen[name] = true;
+      list.push(name);
+    }
+    (state.settings.preparers || []).forEach(add);
+    state.clients.forEach(function (client) { add(client.preparer); });
     return list;
   }
 
@@ -232,6 +259,8 @@
     else if (days === 0) chip.textContent = "Deadline is today";
     else chip.textContent = Math.abs(days) + " days past deadline";
     document.getElementById("storage-note").hidden = persistent;
+    var banner = document.getElementById("sample-banner");
+    if (banner) banner.hidden = state.settings.mode === "firm";
     var current = route();
     var navKey = current.name === "clients" ? "clients" : current.name;
     document.querySelectorAll("[data-nav]").forEach(function (link) {
@@ -317,7 +346,9 @@
       counts[client.stage] += 1;
     });
 
-    var attentionHtml = attention.length ? attention.map(function (client) {
+    var attentionHtml = !state.clients.length
+      ? "<li class=\"empty\">No clients yet. Import a CSV from Clients, or set up your firm.</li>"
+      : attention.length ? attention.map(function (client) {
       var open = DocChase.outstandingItems(client);
       var wrong = open.filter(function (item) { return item.wrongYear; }).length;
       return "<li><a href=\"#/clients/" + esc(client.id) + "\"><strong>" + esc(client.name) + "</strong><span>" +
@@ -326,7 +357,9 @@
         "<span class=\"quiet\">" + open.length + " open</span></div></li>";
     }).join("") : "<li class=\"empty\">Every checklist is complete.</li>";
 
-    var upcomingHtml = upcoming.length ? upcoming.map(function (row) {
+    var upcomingHtml = !state.clients.length
+      ? "<li class=\"empty\">No reminders yet. They start once a client has a missing document.</li>"
+      : upcoming.length ? upcoming.map(function (row) {
       var when = DocChase.formatLong(DocChase.parseISODate(row.slot.date));
       var tag = row.slot.status === "due" ? "Due" : "Scheduled";
       return "<li><a href=\"#/reminders/" + esc(row.client.id) + "\"><strong>" + esc(row.client.name) + "</strong><span>" +
@@ -348,9 +381,9 @@
 
     return "" +
       "<section class=\"kpi-grid\">" +
-        kpi("Clients complete", stats.complete, "complete", stats.complete + " of " + stats.total + " checklists fully received") +
+        kpi("Clients complete", stats.complete, "complete", stats.total ? stats.complete + " of " + stats.total + " checklists fully received" : "No clients in this browser yet") +
         kpi("Docs outstanding", stats.outstanding, "outstanding", "Open lines, including wrong-year flags") +
-        kpi("Reminders scheduled", stats.reminders, "reminders", "Due or upcoming under the cadence. Nothing is sent.") +
+        kpi("Reminders scheduled", stats.reminders, "reminders", "Due or upcoming under the cadence. Copy or email one when you are ready.") +
         kpi(daysLabel, daysValue, "days", daysHint) +
       "</section>" +
       "<section class=\"split\">" +
@@ -375,7 +408,7 @@
     var prepFilter = "<option value=\"all\">All preparers</option>" + preparers().map(function (name) {
       return "<option value=\"" + esc(name) + "\"" + (ui.preparer === name ? " selected" : "") + ">" + esc(name) + "</option>";
     }).join("");
-    return "" +
+    var toolbar = "" +
       "<div class=\"toolbar\">" +
         "<label class=\"search\"><span class=\"sr-only\">Search clients</span>" +
           "<input id=\"client-search\" type=\"search\" placeholder=\"Search clients, entities, or documents\" value=\"" + esc(ui.q) + "\" autocomplete=\"off\">" +
@@ -383,8 +416,24 @@
         "<label>Stage<span class=\"sr-only\"> filter</span><select id=\"filter-stage\">" + stageFilter + "</select></label>" +
         "<label>Preparer<span class=\"sr-only\"> filter</span><select id=\"filter-preparer\">" + prepFilter + "</select></label>" +
         "<label class=\"checkline\"><input id=\"filter-open\" type=\"checkbox\"" + (ui.openOnly ? " checked" : "") + "> Outstanding only</label>" +
+        "<div class=\"toolbar-actions\">" +
+          "<button type=\"button\" class=\"btn btn-primary\" data-action=\"import-open\">Import CSV</button>" +
+          "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"export-csv\">Export CSV</button>" +
+        "</div>" +
         "<p class=\"count\" id=\"client-count\">" + rows.length + " shown</p>" +
-      "</div>" +
+      "</div>";
+    if (!state.clients.length) {
+      return toolbar +
+        "<section class=\"panel empty-block\">" +
+          "<h2>No clients yet</h2>" +
+          "<p>Import a roster, or restore the sample firm and look through a full season.</p>" +
+          "<div class=\"form-row\">" +
+            "<button type=\"button\" class=\"btn btn-primary\" data-action=\"import-open\">Import CSV</button>" +
+            "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"reset-open\">Reset demo data</button>" +
+          "</div>" +
+        "</section>";
+    }
+    return toolbar +
       "<div class=\"table-wrap\"><table class=\"clients\"><thead><tr>" +
         "<th>Client</th><th>Preparer</th><th>Stage</th><th>Documents</th><th>Next reminder</th>" +
       "</tr></thead><tbody id=\"client-rows\">" + clientRowsHtml(rows) + "</tbody></table></div>";
@@ -402,10 +451,10 @@
       return "<tr data-href=\"#/clients/" + esc(client.id) + "\">" +
         "<td><a class=\"client-link\" href=\"#/clients/" + esc(client.id) + "\">" + esc(client.name) + "</a>" +
           "<span class=\"sub\">" + esc(DocChase.clientMeta(client)) + "</span></td>" +
-        "<td>" + esc(client.preparer) + "</td>" +
-        "<td>" + pill(client.stage) + (wrong ? " <span class=\"pill status-wrong\">Wrong year</span>" : "") + "</td>" +
-        "<td><span class=\"doc-count\">" + got + " / " + total + "</span><span class=\"mini-bar\" aria-hidden=\"true\"><i style=\"width:" + width + "%\"></i></span></td>" +
-        "<td>" + esc(nextReminderLabel(client)) + "</td></tr>";
+        "<td data-label=\"Preparer\">" + esc(client.preparer) + "</td>" +
+        "<td data-label=\"Stage\">" + pill(client.stage) + (wrong ? " <span class=\"pill status-wrong\">Wrong year</span>" : "") + "</td>" +
+        "<td data-label=\"Documents\"><span class=\"doc-count\">" + got + " / " + total + "</span><span class=\"mini-bar\" aria-hidden=\"true\"><i style=\"width:" + width + "%\"></i></span></td>" +
+        "<td data-label=\"Next reminder\">" + esc(nextReminderLabel(client)) + "</td></tr>";
     }).join("");
   }
 
@@ -425,12 +474,16 @@
         file = "<p class=\"file\">" + esc(item.file) + (item.confidence != null ? " · " + pctLabel(item.confidence) + " match" : "") +
           (item.detectedYear ? " · year " + esc(item.detectedYear) : " · year not in the file name") + "</p>" +
           "<button type=\"button\" class=\"btn btn-ghost btn-small\" data-action=\"remove-file\" data-client=\"" + esc(client.id) + "\" data-item=\"" + esc(item.id) + "\">Remove file</button>";
+      } else if (item.status === "received") {
+        file = "<p class=\"file quiet\">Marked received by the firm</p>" +
+          "<button type=\"button\" class=\"btn btn-ghost btn-small\" data-action=\"mark-outstanding\" data-client=\"" + esc(client.id) + "\" data-item=\"" + esc(item.id) + "\">Mark outstanding</button>";
       } else if (item.wrongYear) {
         file = "<p class=\"file warn-text\">" + esc(item.wrongYear.file) + " · detected " + esc(item.wrongYear.detectedYear) +
           " · " + pctLabel(item.wrongYear.confidence) + ". Does not satisfy " + esc(client.taxYear) + ".</p>" +
           "<button type=\"button\" class=\"btn btn-ghost btn-small\" data-action=\"clear-flag\" data-client=\"" + esc(client.id) + "\" data-item=\"" + esc(item.id) + "\">Clear wrong-year flag</button>";
       } else {
-        file = "<p class=\"file quiet\">Not received</p>";
+        file = "<p class=\"file quiet\">Not received</p>" +
+          "<button type=\"button\" class=\"btn btn-ghost btn-small\" data-action=\"mark-received\" data-client=\"" + esc(client.id) + "\" data-item=\"" + esc(item.id) + "\">Mark received</button>";
       }
       return "<li class=\"check-row\"><div><span class=\"pill status-" + status.key + "\">" + status.label + "</span></div>" +
         "<div><strong>" + esc(item.label) + "</strong><span class=\"sub\">" + esc(item.payer || "No payer") + "</span></div>" +
@@ -462,7 +515,7 @@
       "<p class=\"back\"><a href=\"#/clients\">All clients</a></p>" +
       "<header class=\"detail-head\">" +
         "<div><p class=\"kicker\">" + esc(client.taxYear) + " checklist</p><p class=\"lede\">" + esc(DocChase.clientMeta(client)) + "</p>" +
-          "<p class=\"contact\">" + esc(client.email) + " · " + esc(client.phone) + "</p></div>" +
+          "<p class=\"contact\">" + esc(client.phone ? client.email + " · " + client.phone : client.email) + "</p></div>" +
         "<label class=\"stage-label\">Stage<select data-action=\"move-stage\" data-client=\"" + esc(client.id) + "\" aria-label=\"Move " + esc(client.name) + "\">" +
           stageOptions(client.stage) + "</select></label>" +
       "</header>" +
@@ -471,6 +524,7 @@
         "<div class=\"bar\" aria-hidden=\"true\"><i style=\"width:" + width + "%\"></i></div>" +
         "<p class=\"profile\">From last year's profile: " + esc(client.profile) + "</p>" +
       "</section>" +
+      handoffPanelHtml(client) +
       "<div class=\"detail-grid\">" +
         "<section class=\"panel\"><header class=\"panel-head\"><h2>Checklist</h2>" +
           "<a href=\"#/portal/" + esc(client.id) + "\">Open upload link</a></header>" +
@@ -481,7 +535,43 @@
             "<ol class=\"timeline\">" + sent + planned + stopped + "</ol></section>" +
           "<section class=\"panel\"><header class=\"panel-head\"><h2>Activity</h2></header><ol class=\"activity\">" + activity + "</ol></section>" +
         "</div>" +
-      "</div>";
+      "</div>" +
+      printSheetHtml(client);
+  }
+
+  function handoffPanelHtml(client) {
+    var ready = DocChase.handoffMessage(client, state.settings.firmName).ready;
+    var note = ready
+      ? "The note names only documents that are still missing. Copy it, open it in your email, or print the checklist. DocChase does not send it."
+      : "Every expected document is in, so there is no reminder to send. You can still print a checklist that says nothing is outstanding.";
+    return "<section class=\"panel handoff-panel\">" +
+      "<header class=\"panel-head\"><h2>Send what is still missing</h2></header>" +
+      "<p class=\"quiet\">" + note + "</p>" +
+      "<div class=\"handoff\">" +
+        "<button type=\"button\" class=\"btn btn-primary\" data-action=\"copy-reminder\" data-client=\"" + esc(client.id) + "\">Copy reminder</button>" +
+        "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"mailto-reminder\" data-client=\"" + esc(client.id) + "\">Open in Email</button>" +
+        "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"print-checklist\" data-client=\"" + esc(client.id) + "\">Print / Save PDF</button>" +
+      "</div></section>";
+  }
+
+  function printSheetHtml(client) {
+    var lines = DocChase.missingLines(client);
+    var list = lines.length
+      ? "<ol>" + lines.map(function (line) { return "<li>" + esc(line) + "</li>"; }).join("") + "</ol>"
+      : "<p>Nothing is missing. Every expected document for this " + esc(client.taxYear) + " checklist is in.</p>";
+    var deadline = DocChase.parseISODate(state.settings.taxDeadline);
+    var deadlineText = isNaN(deadline.getTime()) ? "Deadline not set" : DocChase.formatLong(deadline);
+    return "<article class=\"print-sheet\">" +
+      "<p class=\"print-kicker\">Missing-document checklist</p>" +
+      "<h1>" + esc(state.settings.firmName || "Your firm") + "</h1>" +
+      "<h2>" + esc(client.name) + "</h2>" +
+      "<p class=\"print-meta\">Tax year " + esc(client.taxYear) + " · Filing deadline " + esc(deadlineText) + "</p>" +
+      "<p class=\"print-meta\">" + esc(DocChase.clientMeta(client)) + " · " + esc(client.preparer || "Unassigned") + "</p>" +
+      "<p class=\"print-meta\">" + esc(client.email || "No email on file") + "</p>" +
+      "<h2>Still missing</h2>" +
+      list +
+      "<p class=\"print-foot\">Received documents are left off this page. Printed from DocChase in this browser. Nothing was sent to a server.</p>" +
+    "</article>";
   }
 
   function pipelineHtml() {
@@ -545,7 +635,7 @@
     }).join("") : "<li class=\"empty\">Nothing is queued. Turn a channel on, raise the cap, or leave a checklist incomplete.</li>";
 
     return "" +
-      "<div class=\"callout\"><strong>Simulated delivery.</strong> DocChase does not send email or text messages in this prototype. A preview lists only the items still missing, and the queue stops once the checklist is complete.</div>" +
+      "<div class=\"callout\"><strong>You send it.</strong> DocChase does not email or text from this page. Copy the note or open it in your email program. It lists only what is still missing, and the queue stops once the checklist is complete.</div>" +
       "<div class=\"reminder-layout\">" +
         "<form id=\"cadence-form\" class=\"panel cadence\" action=\"#\" method=\"post\">" +
           "<h2>Cadence</h2>" +
@@ -571,32 +661,44 @@
   }
 
   function previewHtml(client) {
-    if (!client) return "<p class=\"empty\">Choose a client.</p>";
-    var content = DocChase.reminderContent(client, state.settings.firmName);
-    var channelsOff = !state.settings.cadence.email && !state.settings.cadence.text;
-    if (content.suppressed || channelsOff) {
-      var reason = content.suppressed
-        ? "No reminder is queued. Every expected document for this checklist is in, or the return is filed, so outreach stops."
-        : "Both channels are off, so nothing would be scheduled.";
-      return "<div class=\"suppressed\"><h3>Nothing would be sent</h3><p>" + esc(reason) + "</p></div>";
+    if (!client) {
+      return state.clients.length
+        ? "<p class=\"empty\">Choose a client.</p>"
+        : "<p class=\"empty\">Import a client before previewing a reminder.</p>";
     }
-    var missing = content.lines.map(function (line) { return "<li>" + esc(line) + "</li>"; }).join("");
-    var emailBlock = state.settings.cadence.email ? "" +
-      "<article class=\"sheet\"><p class=\"sheet-kicker\">Email preview · not sent</p>" +
+    var content = DocChase.reminderContent(client, state.settings.firmName);
+    var handoff = DocChase.handoffMessage(client, state.settings.firmName);
+    var channelsOff = !state.settings.cadence.email && !state.settings.cadence.text;
+    if (content.suppressed || !handoff.ready) {
+      return "<div class=\"suppressed\"><h3>Nothing to send</h3><p>Every expected document for this checklist is in, or the return is filed, so outreach stops.</p></div>";
+    }
+    var missing = handoff.lines.map(function (line) { return "<li>" + esc(line) + "</li>"; }).join("");
+    var channelNote = channelsOff
+      ? "<p class=\"quiet\">Both cadence channels are off, so nothing is queued. You can still copy the note or open it in your email.</p>"
+      : "";
+    var emailBlock = "<article class=\"sheet\"><p class=\"sheet-kicker\">Email · not sent from DocChase</p>" +
       "<p class=\"meta-line\"><span>From</span> " + esc(state.settings.firmName) + "</p>" +
       "<p class=\"meta-line\"><span>To</span> " + esc(client.email) + "</p>" +
-      "<p class=\"meta-line\"><span>Subject</span> " + esc(content.subject) + "</p>" +
-      "<pre class=\"letter\">" + esc(content.email) + "</pre></article>" : "";
+      "<p class=\"meta-line\"><span>Subject</span> " + esc(handoff.subject) + "</p>" +
+      "<pre class=\"letter\">" + esc(handoff.body) + "</pre></article>";
     var textBlock = state.settings.cadence.text ? "" +
       "<article class=\"phone\"><p class=\"sheet-kicker\">Text preview · not sent</p><div class=\"bubble\">" +
       esc(content.text) + "</div></article>" : "";
-    return "<p class=\"quiet\">Missing items in this preview (" + content.lines.length + "). Received documents are left out.</p>" +
+    return channelNote +
+      "<p class=\"quiet\">Missing items in this preview (" + handoff.lines.length + "). Received documents are left out.</p>" +
       "<ul class=\"missing-list\">" + missing + "</ul>" +
       "<div class=\"preview-grid\">" + emailBlock + textBlock + "</div>" +
-      "<p class=\"link-note\">Simulated checklist link: <a href=\"#/portal/" + esc(client.id) + "\">#/portal/" + esc(client.id) + "</a></p>";
+      "<div class=\"handoff\">" +
+        "<button type=\"button\" class=\"btn btn-primary\" data-action=\"copy-reminder\" data-client=\"" + esc(client.id) + "\">Copy reminder</button>" +
+        "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"mailto-reminder\" data-client=\"" + esc(client.id) + "\">Open in Email</button>" +
+      "</div>" +
+      "<p class=\"link-note\">Simulated checklist link: <a href=\"#/portal/" + esc(client.id) + "\">#/portal/" + esc(client.id) + "</a>. Print the checklist from the client page.</p>";
   }
 
   function portalHtml() {
+    if (!state.clients.length) {
+      return "<section class=\"panel empty-block\"><h2>No checklist to open</h2><p>Import a client, or restore the sample firm, before using the upload link.</p><a class=\"btn btn-primary\" href=\"#/clients\">Go to clients</a></section>";
+    }
     var options = state.clients.map(function (client) {
       return "<option value=\"" + esc(client.id) + "\"" + (client.id === ui.portalId ? " selected" : "") + ">" +
         esc(client.name) + " · " + esc(client.taxYear) + "</option>";
@@ -661,20 +763,35 @@
 
   function settingsHtml() {
     var settings = state.settings;
+    var preparerText = (settings.preparers || []).join("\n");
+    var kept = settings.sampleClientsKept
+      ? "<p>The client list still includes the fictional Oster &amp; Lane sample from when you set up the firm.</p>"
+      : "";
     return "" +
       "<form id=\"settings-form\" class=\"panel settings\" action=\"#\" method=\"post\">" +
         "<h2>Firm</h2>" +
         "<label>Firm name<input id=\"firm-name\" type=\"text\" value=\"" + esc(settings.firmName) + "\" autocomplete=\"organization\"></label>" +
         "<p class=\"form-error\" id=\"firm-error\" role=\"alert\"></p>" +
-        "<label>Tax deadline<input id=\"tax-deadline\" type=\"date\" value=\"" + esc(settings.taxDeadline) + "\"></label>" +
+        "<div class=\"form-grid\">" +
+          "<label>Tax year<input id=\"tax-year\" type=\"number\" min=\"2020\" max=\"2035\" step=\"1\" value=\"" + esc(settings.taxYear || 2026) + "\"></label>" +
+          "<label>Filing deadline<input id=\"tax-deadline\" type=\"date\" value=\"" + esc(settings.taxDeadline) + "\"></label>" +
+        "</div>" +
+        "<p class=\"form-error\" id=\"year-error\" role=\"alert\"></p>" +
         "<p class=\"form-error\" id=\"deadline-error\" role=\"alert\"></p>" +
-        "<p class=\"quiet\">The deadline drives the days-to-deadline figure on the dashboard. Reminder cadence lives on the Reminders page.</p>" +
+        "<label>Preparer names<textarea id=\"firm-preparers\" rows=\"4\" placeholder=\"One name per line\">" + esc(preparerText) + "</textarea></label>" +
+        "<p class=\"quiet\">The deadline drives the days-to-deadline figure on the dashboard. New CSV imports use this tax year. Reminder cadence lives on the Reminders page.</p>" +
         "<button type=\"submit\" class=\"btn btn-primary\">Save settings</button>" +
         "<p class=\"quiet\" id=\"settings-saved\">Stored in local storage on this browser.</p>" +
       "</form>" +
+      "<section class=\"panel setup-panel\">" +
+        "<h2>Set up your firm</h2>" +
+        "<p>Enter the firm, the season, and the preparers, then start from an empty list or keep the clients already here.</p>" +
+        "<button type=\"button\" class=\"btn btn-primary\" data-action=\"setup-open\">Set up your firm</button>" +
+      "</section>" +
       "<section class=\"panel danger-zone\">" +
         "<h2>Demo data</h2>" +
-        "<p>Put the twelve fictional clients, their checklists, and these settings back to the original sample firm.</p>" +
+        kept +
+        "<p>Restore the twelve fictional Oster &amp; Lane clients, their checklists, and the original firm settings in this browser.</p>" +
         "<button type=\"button\" class=\"btn btn-danger\" data-action=\"reset-open\">Reset demo data</button>" +
         "<p class=\"quiet\"><a href=\"../privacy.html\">Privacy</a> · <a href=\"../terms.html\">Terms</a></p>" +
       "</section>";
@@ -734,18 +851,28 @@
 
   function saveSettings() {
     var nameInput = document.getElementById("firm-name");
+    var yearInput = document.getElementById("tax-year");
     var dateInput = document.getElementById("tax-deadline");
+    var preparerInput = document.getElementById("firm-preparers");
     var name = nameInput.value.trim();
+    var year = Number(yearInput.value);
     var deadline = dateInput.value;
     var nameError = name ? "" : "Enter the firm name.";
-    var dateError = deadline ? "" : "Choose a tax deadline.";
+    var yearError = isFinite(year) && year >= 2020 && year <= 2035 ? "" : "Enter a tax year from 2020 to 2035.";
+    var dateError = deadline ? "" : "Choose a filing deadline.";
     document.getElementById("firm-error").textContent = nameError;
+    document.getElementById("year-error").textContent = yearError;
     document.getElementById("deadline-error").textContent = dateError;
     nameInput.setAttribute("aria-invalid", nameError ? "true" : "false");
+    yearInput.setAttribute("aria-invalid", yearError ? "true" : "false");
     dateInput.setAttribute("aria-invalid", dateError ? "true" : "false");
-    if (nameError || dateError) return;
+    if (nameError || yearError || dateError) return;
     state.settings.firmName = name;
+    state.settings.taxYear = year;
     state.settings.taxDeadline = deadline;
+    state.settings.preparers = preparerInput.value.split(/\n+/).map(function (line) {
+      return line.trim();
+    }).filter(Boolean);
     save();
     refreshChrome();
     var note = document.getElementById("settings-saved");
@@ -838,6 +965,47 @@
     render();
   }
 
+  function markReceived(clientId, itemId) {
+    var client = findClient(clientId);
+    if (!client) return;
+    var item = null;
+    client.checklist.forEach(function (row) { if (row.id === itemId) item = row; });
+    if (!item || item.status === "received") return;
+    var label = item.label + (item.payer ? " · " + item.payer : "");
+    item.status = "received";
+    item.file = null;
+    item.confidence = null;
+    item.detectedYear = null;
+    item.wrongYear = null;
+    log(client, "Marked " + label + " received.");
+    if (DocChase.syncStage(client)) {
+      log(client, "Stage updated to " + DocChase.stageLabel(client.stage) + " because the checklist changed.");
+    }
+    if (DocChase.isComplete(client)) log(client, "Checklist complete. Further reminders stop.");
+    save();
+    toast("Marked received.");
+    render();
+  }
+
+  function markOutstanding(clientId, itemId) {
+    var client = findClient(clientId);
+    if (!client) return;
+    var item = null;
+    client.checklist.forEach(function (row) { if (row.id === itemId) item = row; });
+    if (!item || item.status !== "received") return;
+    item.status = "missing";
+    item.file = null;
+    item.confidence = null;
+    item.detectedYear = null;
+    log(client, "Marked " + item.label + (item.payer ? " · " + item.payer : "") + " outstanding again.");
+    if (DocChase.syncStage(client)) {
+      log(client, "Stage updated to " + DocChase.stageLabel(client.stage) + ".");
+    }
+    save();
+    toast("Marked outstanding.");
+    render();
+  }
+
   function clearFlag(clientId, itemId) {
     var client = findClient(clientId);
     if (!client) return;
@@ -852,18 +1020,349 @@
     render();
   }
 
-  function openModal() {
+  function openModal(html, wide) {
     ui.lastFocus = document.activeElement;
-    var modal = document.getElementById("modal");
-    modal.hidden = false;
-    document.getElementById("modal-cancel").focus();
+    var card = document.getElementById("modal-card");
+    card.classList.toggle("modal-wide", !!wide);
+    document.getElementById("modal-content").innerHTML = html;
+    document.getElementById("modal").hidden = false;
+    var focus = card.querySelector("input, textarea, select, button");
+    if (focus) focus.focus();
   }
 
   function closeModal() {
     var modal = document.getElementById("modal");
-    if (modal.hidden) return;
+    if (!modal || modal.hidden) return;
     modal.hidden = true;
+    ui.modalKind = "";
+    var card = document.getElementById("modal-card");
+    if (card) card.classList.remove("modal-wide");
     if (ui.lastFocus && ui.lastFocus.focus) ui.lastFocus.focus();
+  }
+
+  function openReset() {
+    ui.modalKind = "reset";
+    openModal(
+      "<h2 id=\"modal-title\">Reset demo data?</h2>" +
+      "<p>This replaces clients, checklist matches, pipeline stages, reminder history, and firm settings in this browser with the original sample firm, Oster &amp; Lane. The marketing waitlist on the landing page is left as-is.</p>" +
+      "<div class=\"modal-actions\">" +
+        "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"modal-cancel\">Cancel</button>" +
+        "<button type=\"button\" class=\"btn btn-danger\" data-action=\"modal-confirm\">Reset demo data</button>" +
+      "</div>"
+    );
+  }
+
+  function openSetup() {
+    var settings = state.settings;
+    var firmValue = settings.mode === "firm" ? settings.firmName : "";
+    var preparerValue = settings.mode === "firm" ? (settings.preparers || []).join("\n") : "";
+    var keepLabel = settings.mode === "sample"
+      ? "Keep sample clients to explore"
+      : "Keep the clients already in this browser";
+    ui.modalKind = "setup";
+    openModal(
+      "<form id=\"setup-form\" action=\"#\" method=\"post\">" +
+        "<h2 id=\"modal-title\">Set up your firm</h2>" +
+        "<p>Saved in this browser only. You can put the sample firm back anytime with Reset demo data.</p>" +
+        "<label>Firm name<input id=\"setup-firm\" type=\"text\" value=\"" + esc(firmValue) + "\" placeholder=\"Harbor Tax &amp; Books\" autocomplete=\"organization\"></label>" +
+        "<p class=\"form-error\" id=\"setup-firm-error\" role=\"alert\"></p>" +
+        "<div class=\"form-grid\">" +
+          "<label>Tax year<input id=\"setup-year\" type=\"number\" min=\"2020\" max=\"2035\" step=\"1\" value=\"" + esc(settings.taxYear || 2026) + "\"></label>" +
+          "<label>Filing deadline<input id=\"setup-deadline\" type=\"date\" value=\"" + esc(settings.taxDeadline || "2027-04-15") + "\"></label>" +
+        "</div>" +
+        "<p class=\"form-error\" id=\"setup-year-error\" role=\"alert\"></p>" +
+        "<p class=\"form-error\" id=\"setup-deadline-error\" role=\"alert\"></p>" +
+        "<label>Preparer names<textarea id=\"setup-preparers\" rows=\"4\" placeholder=\"One name per line\">" + esc(preparerValue) + "</textarea></label>" +
+        "<p class=\"quiet\">One preparer per line. Imported clients use these names when a row leaves Preparer blank. New clients use this tax year. People already on the list keep the year on their checklist.</p>" +
+        "<fieldset><legend>Client list</legend>" +
+          "<label class=\"checkline\"><input type=\"radio\" name=\"roster\" value=\"fresh\"> Start fresh with an empty client list</label>" +
+          "<label class=\"checkline\"><input type=\"radio\" name=\"roster\" value=\"keep\" checked> " + esc(keepLabel) + "</label>" +
+        "</fieldset>" +
+        "<p class=\"quiet\" id=\"setup-fresh-note\" hidden>Starting fresh clears the client list in this browser. Reset demo data puts Oster &amp; Lane back.</p>" +
+        "<div class=\"modal-actions\">" +
+          "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"modal-cancel\">Cancel</button>" +
+          "<button type=\"submit\" class=\"btn btn-primary\">Save firm</button>" +
+        "</div>" +
+      "</form>"
+    );
+  }
+
+  function openImport() {
+    ui.modalKind = "import";
+    ui.csvParsed = null;
+    openModal(
+      "<h2 id=\"modal-title\">Import clients</h2>" +
+      "<p>Add people from a spreadsheet. Columns are Client Name, Email, Entity Type, Preparer, and optional Missing Docs. The file stays on this computer until you confirm.</p>" +
+      "<div class=\"modal-actions modal-actions-start\">" +
+        "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"download-sample-csv\">Download sample CSV</button>" +
+      "</div>" +
+      "<label class=\"file-pick\">CSV file<input id=\"csv-file\" type=\"file\" accept=\".csv,text/csv,text/plain\"></label>" +
+      "<div class=\"dropzone\" data-csv-drop=\"true\"><strong>Drop a CSV here</strong><span>Or choose a file above. You will see a preview before anyone is added.</span></div>" +
+      "<div id=\"csv-preview\" aria-live=\"polite\"><p class=\"quiet\">Choose a CSV to preview it. Nothing is added until you confirm.</p></div>" +
+      "<div class=\"modal-actions\">" +
+        "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"modal-cancel\">Cancel</button>" +
+        "<button type=\"button\" class=\"btn btn-primary\" id=\"csv-confirm\" data-action=\"csv-confirm\" disabled>Import clients</button>" +
+      "</div>",
+      true
+    );
+  }
+
+  function downloadText(filename, text, type) {
+    var blob = new Blob([text], { type: type || "text/csv;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+
+  function existingEmails() {
+    return state.clients.map(function (client) { return client.email; });
+  }
+
+  function defaultPreparer() {
+    return (state.settings.preparers && state.settings.preparers[0]) || "";
+  }
+
+  function csvPreviewHtml(parsed) {
+    if (!parsed) return "<p class=\"quiet\">Choose a CSV to preview it. Nothing is added until you confirm.</p>";
+    if (parsed.error) return "<p class=\"form-error\">" + esc(parsed.error) + "</p>";
+    var ready = parsed.rows.filter(function (row) { return row.include; }).length;
+    var skipped = parsed.rows.length - ready;
+    var summary = ready + (ready === 1 ? " client ready to import" : " clients ready to import");
+    if (skipped) summary += " · " + skipped + (skipped === 1 ? " row skipped" : " rows skipped");
+    var body = parsed.rows.map(function (row) {
+      var status = row.include ? (row.warnings.length ? "warn" : "ok") : "bad";
+      var notes = row.errors.concat(row.warnings).concat(row.notes);
+      var docs = (row.items || []).map(function (item) {
+        return esc(item.payer ? item.label + " — " + item.payer : item.label);
+      }).join("; ");
+      return "<tr class=\"csv-" + status + "\">" +
+        "<td>" + esc(row.name || "—") + "</td>" +
+        "<td>" + esc(row.email || "—") + "</td>" +
+        "<td>" + esc(row.filing || "—") + "</td>" +
+        "<td>" + esc(row.preparer || "—") + "</td>" +
+        "<td>" + (docs || "—") + "</td>" +
+        "<td>" + (notes.length ? notes.map(esc).join(" ") : "Ready") + "</td></tr>";
+    }).join("");
+    return "<p class=\"csv-summary\">" + esc(summary) + "</p>" +
+      "<div class=\"table-wrap\"><table class=\"preview-table\"><thead><tr>" +
+      "<th>Client</th><th>Email</th><th>Entity</th><th>Preparer</th><th>Checklist</th><th>Notes</th>" +
+      "</tr></thead><tbody>" + body + "</tbody></table></div>";
+  }
+
+  function paintCSVPreview() {
+    var slot = document.getElementById("csv-preview");
+    if (slot) slot.innerHTML = csvPreviewHtml(ui.csvParsed);
+    var button = document.getElementById("csv-confirm");
+    if (!button) return;
+    var ready = ui.csvParsed && !ui.csvParsed.error && ui.csvParsed.rows.some(function (row) { return row.include; });
+    button.disabled = !ready;
+  }
+
+  function ingestCSVFile(file) {
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      ui.csvParsed = DocChase.interpretRoster(String(reader.result || ""), {
+        existingEmails: existingEmails(),
+        defaultPreparer: defaultPreparer()
+      });
+      paintCSVPreview();
+    };
+    reader.onerror = function () {
+      ui.csvParsed = { error: "That file could not be read on this computer.", rows: [] };
+      paintCSVPreview();
+    };
+    reader.readAsText(file);
+  }
+
+  function confirmImport() {
+    var parsed = ui.csvParsed;
+    if (!parsed || parsed.error) return;
+    var added = 0;
+    var known = {};
+    (state.settings.preparers || []).forEach(function (name) { known[name] = true; });
+    parsed.rows.forEach(function (row) {
+      if (!row.include) return;
+      var client = DocChase.rosterClient(row, state.settings, state.clients);
+      state.clients.push(client);
+      if (client.preparer && client.preparer !== "Unassigned") known[client.preparer] = true;
+      added += 1;
+    });
+    if (!added) {
+      toast("No clients were imported.");
+      return;
+    }
+    state.settings.preparers = Object.keys(known);
+    if (!ui.portalId) ui.portalId = firstOpenId();
+    if (!ui.reminderId) ui.reminderId = firstOpenId();
+    save();
+    closeModal();
+    toast(added === 1 ? "Imported 1 client." : "Imported " + added + " clients.");
+    if (location.hash !== "#/clients" && location.hash.indexOf("#/clients") !== 0) {
+      focusTitle = true;
+      location.hash = "#/clients";
+    } else {
+      render();
+    }
+  }
+
+  function exportCSV() {
+    if (!state.clients.length) {
+      toast("There are no clients to export.");
+      return;
+    }
+    var csv = DocChase.toCSV(DocChase.exportRosterRows(state.clients));
+    downloadText(DocChase.exportFilename(new Date()), "\uFEFF" + csv, "text/csv;charset=utf-8");
+    toast("CSV downloaded.");
+  }
+
+  function copyText(text) {
+    function legacy() {
+      return new Promise(function (resolve, reject) {
+        var area = document.createElement("textarea");
+        area.value = text;
+        area.setAttribute("readonly", "");
+        area.style.position = "fixed";
+        area.style.top = "0";
+        area.style.left = "0";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.focus();
+        area.select();
+        area.setSelectionRange(0, area.value.length);
+        var done = false;
+        try {
+          done = document.execCommand("copy");
+        } catch (err) {
+          area.remove();
+          reject(err);
+          return;
+        }
+        area.remove();
+        if (done) resolve();
+        else reject(new Error("copy"));
+      });
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function () { return legacy(); });
+    }
+    return legacy();
+  }
+
+  function copyReminder(clientId) {
+    var client = findClient(clientId);
+    if (!client) return;
+    var message = DocChase.handoffMessage(client, state.settings.firmName);
+    if (!message.ready) {
+      toast("Nothing to copy. This checklist has no missing documents.");
+      return;
+    }
+    copyText(message.body).then(function () {
+      toast("Reminder copied. It lists only the missing documents.");
+    }).catch(function () {
+      toast("Could not copy. Select the preview and copy it manually.");
+    });
+  }
+
+  function openMailto(clientId) {
+    var client = findClient(clientId);
+    if (!client) return;
+    var message = DocChase.handoffMessage(client, state.settings.firmName);
+    if (!message.ready) {
+      toast("Nothing to send. This checklist has no missing documents.");
+      return;
+    }
+    if (!client.email) {
+      toast("Add an email address for this client first.");
+      return;
+    }
+    var href = "mailto:" + encodeURIComponent(client.email) +
+      "?subject=" + encodeURIComponent(message.subject) +
+      "&body=" + encodeURIComponent(message.body);
+    var link = document.createElement("a");
+    link.href = href;
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
+  function printChecklist() {
+    document.body.classList.add("print-client");
+    function cleanup() {
+      document.body.classList.remove("print-client");
+      window.removeEventListener("afterprint", cleanup);
+    }
+    window.addEventListener("afterprint", cleanup);
+    window.print();
+  }
+
+  function saveSetup(form) {
+    var nameInput = document.getElementById("setup-firm");
+    var yearInput = document.getElementById("setup-year");
+    var dateInput = document.getElementById("setup-deadline");
+    var name = nameInput.value.trim();
+    var year = Number(yearInput.value);
+    var deadline = dateInput.value;
+    var nameError = name ? "" : "Enter the firm name.";
+    var yearError = isFinite(year) && year >= 2020 && year <= 2035 ? "" : "Enter a tax year from 2020 to 2035.";
+    var dateError = deadline ? "" : "Choose a filing deadline.";
+    document.getElementById("setup-firm-error").textContent = nameError;
+    document.getElementById("setup-year-error").textContent = yearError;
+    document.getElementById("setup-deadline-error").textContent = dateError;
+    nameInput.setAttribute("aria-invalid", nameError ? "true" : "false");
+    yearInput.setAttribute("aria-invalid", yearError ? "true" : "false");
+    dateInput.setAttribute("aria-invalid", dateError ? "true" : "false");
+    if (nameError || yearError || dateError) return;
+    var choice = "keep";
+    form.querySelectorAll("input[name='roster']").forEach(function (radio) {
+      if (radio.checked) choice = radio.value;
+    });
+    var preparers = document.getElementById("setup-preparers").value.split(/\n+/).map(function (line) {
+      return line.trim();
+    }).filter(Boolean);
+    if (choice === "fresh") state.settings.sampleClientsKept = false;
+    else if (state.settings.mode === "sample") state.settings.sampleClientsKept = true;
+    state.settings.firmName = name;
+    state.settings.taxYear = year;
+    state.settings.taxDeadline = deadline;
+    state.settings.preparers = preparers;
+    state.settings.mode = "firm";
+    if (choice === "fresh") {
+      state.clients = [];
+      ui.q = "";
+      ui.stage = "all";
+      ui.preparer = "all";
+      ui.openOnly = false;
+      ui.reminderId = "";
+      ui.portalId = "";
+      ui.portalName = "";
+      ui.lastMatch = null;
+      ui.undo = null;
+    }
+    save();
+    closeModal();
+    toast(choice === "fresh"
+      ? name + " is ready. Import a CSV when you have the roster."
+      : name + " is set up in this browser.");
+    if (choice === "fresh") {
+      focusTitle = true;
+      if (location.hash !== "#/clients") location.hash = "#/clients";
+      else render();
+    } else {
+      render();
+    }
+  }
+
+  function syncSetupNote() {
+    var fresh = document.querySelector("#setup-form input[value='fresh']");
+    var note = document.getElementById("setup-fresh-note");
+    if (note && fresh) note.hidden = !fresh.checked;
   }
 
   function resetDemo() {
@@ -880,6 +1379,7 @@
     ui.portalName = "";
     ui.lastMatch = null;
     ui.undo = null;
+    ui.csvParsed = null;
     closeModal();
     if (location.hash !== "#/dashboard") {
       focusTitle = true;
@@ -913,7 +1413,17 @@
     }
     var action = button.getAttribute("data-action");
     if (action === "open-nav") openNav();
-    else if (action === "reset-open") openModal();
+    else if (action === "reset-open") openReset();
+    else if (action === "setup-open") openSetup();
+    else if (action === "import-open") openImport();
+    else if (action === "export-csv") exportCSV();
+    else if (action === "download-sample-csv") downloadText("docchase-client-roster-sample.csv", "\uFEFF" + DocChase.sampleRosterCSV(), "text/csv;charset=utf-8");
+    else if (action === "csv-confirm") confirmImport();
+    else if (action === "copy-reminder") copyReminder(button.getAttribute("data-client"));
+    else if (action === "mailto-reminder") openMailto(button.getAttribute("data-client"));
+    else if (action === "print-checklist") printChecklist();
+    else if (action === "mark-received") markReceived(button.getAttribute("data-client"), button.getAttribute("data-item"));
+    else if (action === "mark-outstanding") markOutstanding(button.getAttribute("data-client"), button.getAttribute("data-item"));
     else if (action === "modal-cancel") closeModal();
     else if (action === "modal-confirm") resetDemo();
     else if (action === "remove-file") removeFile(button.getAttribute("data-client"), button.getAttribute("data-item"));
@@ -956,6 +1466,11 @@
         focusTitle = false;
         location.hash = "#/portal/" + ui.portalId;
       } else render();
+    } else if (target.id === "csv-file") {
+      var csvFile = target.files && target.files[0];
+      if (csvFile) ingestCSVFile(csvFile);
+    } else if (target.name === "roster") {
+      syncSetupNote();
     } else if (target.id === "portal-file") {
       var file = target.files && target.files[0];
       if (!file) return;
@@ -983,8 +1498,9 @@
 
   document.addEventListener("submit", function (event) {
     var id = event.target.id;
-    if (id === "cadence-form" || id === "settings-form" || id === "portal-form") event.preventDefault();
+    if (id === "cadence-form" || id === "settings-form" || id === "portal-form" || id === "setup-form") event.preventDefault();
     if (id === "settings-form") saveSettings();
+    if (id === "setup-form") saveSetup(event.target);
     if (id === "portal-form") {
       var typed = document.getElementById("portal-name");
       if (typed) ui.portalName = typed.value;
@@ -1014,14 +1530,19 @@
   document.addEventListener("dragover", function (event) {
     var column = event.target.closest("[data-drop]");
     var zone = event.target.closest("[data-dropzone]");
-    if (!column && !zone) return;
+    var csvZone = event.target.closest("[data-csv-drop]");
+    var importOpen = ui.modalKind === "import" && document.getElementById("modal") && !document.getElementById("modal").hidden;
+    if (!column && !zone && !csvZone && !importOpen) return;
     event.preventDefault();
     if (column) column.classList.add("drop-over");
+    if (csvZone) csvZone.classList.add("drag-hot");
   });
 
   document.addEventListener("dragleave", function (event) {
     var column = event.target.closest("[data-drop]");
     if (column && !column.contains(event.relatedTarget)) column.classList.remove("drop-over");
+    var csvZone = event.target.closest("[data-csv-drop]");
+    if (csvZone && !csvZone.contains(event.relatedTarget)) csvZone.classList.remove("drag-hot");
   });
 
   document.addEventListener("drop", function (event) {
@@ -1032,6 +1553,15 @@
       dragId = null;
       column.classList.remove("drop-over");
       moveClient(id, column.getAttribute("data-drop"));
+      return;
+    }
+    var csvZone = event.target.closest("[data-csv-drop]");
+    var importOpen = ui.modalKind === "import" && event.target.closest("#modal");
+    if (csvZone || importOpen) {
+      event.preventDefault();
+      document.querySelectorAll(".drag-hot").forEach(function (el) { el.classList.remove("drag-hot"); });
+      var csvFile = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+      if (csvFile) ingestCSVFile(csvFile);
       return;
     }
     var zone = event.target.closest("[data-dropzone]");
@@ -1050,14 +1580,20 @@
   });
 
   window.addEventListener("hashchange", function () {
+    var setup = location.hash === "#setup" || location.hash === "#/setup";
     focusTitle = true;
     closeNav();
+    if (setup) history.replaceState(null, "", "#/dashboard");
+    closeModal();
     render();
+    if (setup) openSetup();
   });
 
+  var openSetupOnLoad = location.hash === "#setup" || location.hash === "#/setup";
   state = load();
   ui.portalId = firstOpenId();
   ui.reminderId = firstOpenId();
-  if (!location.hash) history.replaceState(null, "", "#/dashboard");
+  if (!location.hash || openSetupOnLoad) history.replaceState(null, "", "#/dashboard");
   render();
+  if (openSetupOnLoad) openSetup();
 })();

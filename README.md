@@ -2,7 +2,7 @@
 
 DocChase is a document autopilot for small accounting, bookkeeping, and tax-prep firms. It builds a checklist from last year's profile, reminds a client only about what is still missing, and stops when the file arrives.
 
-![DocChase dashboard for the sample firm Oster & Lane. Twelve fictional clients, with 6 checklists complete, 16 documents outstanding, 23 reminders scheduled, and 139 days to the April 15, 2027 deadline.](docs/screenshot.png)
+![DocChase dashboard for the sample firm Oster & Lane. Twelve fictional clients, with 6 checklists complete, 16 documents outstanding, 23 reminders scheduled, and 118 days to the April 15, 2027 deadline.](docs/screenshot.png)
 
 ## Pain point
 
@@ -30,19 +30,25 @@ DocChase is the narrower wedge inside that: the per-client checklist, the remind
 
 There is no build step and no server. Pages are static HTML, CSS, and JavaScript. State stays in `localStorage` in the browser.
 
-**On this computer.** Open `index.html` from the repository root. The product prototype is `app/index.html`. Relative links also work from `file://`.
+**On this computer.** Open `index.html` from the repository root. The app is `app/index.html`. Relative links also work from `file://`.
 
 **On GitHub Pages,** from the repository root of `main`:
 
 - Marketing site: https://shelly6243346.github.io/docchase/
 - App: https://shelly6243346.github.io/docchase/app/
 
-The app opens on a sample firm, Oster & Lane, with twelve fictional clients. A banner on every screen reads “Sample data — fictional clients for demonstration.” Settings includes **Reset demo data**, which restores that firm. The marketing waitlist (name, email, firm name, firm size) is stored separately in this browser and is not emailed anywhere. Prices on the site are marked “Hypothetical pricing for illustration.”
+The app opens on a sample firm, Oster & Lane, with twelve fictional clients. A banner on every screen reads “Sample data — fictional clients for demonstration” and includes **Set up your firm**. That flow asks for the firm name, tax year (default 2026), filing deadline (default April 15, 2027), and preparer names, then either starts from an empty client list or keeps the sample clients. Afterward the banner is hidden and the firm name is shown in the sidebar. **Reset demo data** in Settings, and on an empty client list, restores Oster & Lane.
+
+On Clients, **Import CSV** reads `Client Name`, `Email`, `Entity Type`, `Preparer`, and optional `Missing Docs` (semicolon-separated). A sample file is generated in the import window, and rows are previewed before they are added. If Missing Docs is blank, the checklist is built from the entity type (1040, Schedule C, 1120-S, 1065, and a few common synonyms). **Export CSV** downloads `docchase-missing-docs-YYYY-MM-DD.csv` with stage, received and total counts, completion, and the missing documents.
+
+On a client and on Reminders, **Copy reminder** puts the note on the clipboard and **Open in Email** opens a `mailto:` draft. Both list only documents still missing. The subject is `Missing <tax year> tax documents — <firm name>`. **Print / Save PDF** on the client page uses the browser print dialog. DocChase still does not send email or text itself.
+
+The marketing waitlist (name, email, firm name, firm size) is stored separately in this browser and is not emailed anywhere. Prices on the site are marked “Hypothetical pricing for illustration.”
 
 ## Next steps
 
 - Replace the rule-based file-name classifier with a model that reads the document, and keep a person in the loop when confidence is low or the tax year does not match.
-- Deliver the reminder by email and text, with the same stop rule: nothing goes out once the checklist is complete.
+- Send the reminder from DocChase by email and text, with the same stop rule already used in the draft: nothing goes out once the checklist is complete. Today the preparer copies the note or opens it in their own email program.
 - Give each client a real upload link that is not the staff application, and write status back to the portal or tax software the firm already uses.
-- Review security, retention, and preparer access before any real client file is stored.
+- Review security, retention, and preparer access before any real client file is stored. A CSV roster in this browser is not a filing system.
 - Run one filing season with a handful of design partners in the 1–30 person range and keep the pipeline stages honest against how those offices actually work.

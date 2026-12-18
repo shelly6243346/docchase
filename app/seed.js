@@ -32,7 +32,11 @@
     version: 1,
     settings: {
       firmName: "Oster & Lane",
+      taxYear: 2026,
       taxDeadline: "2027-04-15",
+      preparers: ["Alicia Romero", "Ben Cho", "Naomi Ivers"],
+      mode: "sample",
+      sampleClientsKept: false,
       cadence: {
         daysUntilFirst: 4,
         intervalDays: 5,

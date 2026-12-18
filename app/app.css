@@ -113,7 +113,20 @@ body {
   padding: 10px 14px;
   font-weight: 600;
   font-size: 0.92rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
+.sample-banner p { margin: 0; }
+.banner-btn {
+  background: var(--navy);
+  color: #f7f3eb;
+  border: 0;
+  white-space: nowrap;
+}
+.banner-btn:hover { background: var(--navy-2); }
 .storage-note {
   margin: 0 24px 8px;
   background: var(--clay-soft);
@@ -183,6 +196,7 @@ body {
 .stack strong { font-weight: 600; }
 .sub, .quiet, .kpi-hint, .link-note, .contact, .profile { color: var(--ink-soft); }
 .sub, .quiet, .link-note, .contact { font-size: 0.88rem; }
+.check-row .sub { display: block; margin-top: 2px; }
 .row-end { display: flex; align-items: center; gap: 8px; flex: none; }
 .empty { color: var(--muted); padding: 16px 0; }
 
@@ -228,16 +242,18 @@ body {
   color: var(--ink-soft);
 }
 .search { flex: 1; min-width: 220px; }
-input, select {
+input, select, textarea {
   background: var(--card);
   border: 1px solid var(--line-strong);
   border-radius: 12px;
   padding: 10px 12px;
   min-height: 42px;
 }
+textarea { min-height: 96px; resize: vertical; width: 100%; }
 .checkline { flex-direction: row; align-items: center; gap: 8px; font-weight: 500; color: var(--ink); min-height: 42px; }
 .checkline input { min-height: 0; width: 16px; height: 16px; }
 .count { margin-left: auto; align-self: center; color: var(--muted); }
+.toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
 table.clients { width: 100%; border-collapse: collapse; min-width: 720px; }
 .clients th, .clients td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
@@ -360,7 +376,10 @@ form.panel > label {
   font-weight: 600;
   color: var(--ink-soft);
 }
-form.panel input, form.panel select { width: 100%; }
+form.panel input, form.panel select, form.panel textarea { width: 100%; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.setup-panel { margin-top: 14px; }
+.setup-panel .btn { margin: 12px 0 8px; }
 fieldset {
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -443,7 +462,80 @@ legend { padding: 0 6px; font-size: 0.86rem; font-weight: 650; color: var(--ink-
 .btn-ghost { background: transparent; border: 1px solid var(--line-strong); color: var(--ink); }
 .btn-small { padding: 6px 10px; margin-top: 6px; font-size: 0.82rem; }
 .btn-danger { background: var(--clay); color: white; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .danger-zone { margin-top: 14px; }
+.handoff { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.handoff-panel { margin-bottom: 14px; padding-bottom: 16px; }
+.handoff-panel .quiet { margin-top: 6px; }
+.empty-block { padding-bottom: 18px; }
+.empty-block h2 {
+  font-family: var(--serif);
+  font-weight: 560;
+  font-size: 1.35rem;
+  letter-spacing: -0.03em;
+}
+.empty-block p { margin: 8px 0 14px; }
+.contact, .letter, .side-firm, .chip { overflow-wrap: anywhere; }
+#setup-form { display: flex; flex-direction: column; gap: 12px; }
+#setup-form > label,
+#setup-form .form-grid label,
+.modal-card .file-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+#setup-form input,
+#setup-form textarea,
+.modal-card .file-pick input { width: 100%; }
+#setup-form .checkline { font-weight: 550; color: var(--ink); }
+.modal-actions-start { justify-content: flex-start; margin-top: 0; }
+.csv-summary { font-weight: 650; margin: 4px 0 8px; }
+.preview-table { width: 100%; border-collapse: collapse; min-width: 680px; font-size: 0.86rem; }
+.preview-table th, .preview-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.preview-table th {
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 650;
+}
+.csv-warn td { background: #fbf6ee; }
+.csv-bad td { background: var(--clay-soft); }
+.dropzone.drag-hot { border-color: var(--teal); background: var(--teal-soft); }
+.print-sheet { display: none; }
+.print-kicker {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+.print-sheet h1 {
+  font-family: var(--serif);
+  font-size: 1.8rem;
+  font-weight: 560;
+  letter-spacing: -0.03em;
+  margin: 6px 0 2px;
+}
+.print-sheet h2 {
+  font-family: var(--serif);
+  font-size: 1.35rem;
+  font-weight: 560;
+  margin: 12px 0 6px;
+}
+.print-meta { margin: 2px 0; }
+.print-sheet ol { margin: 8px 0 0 1.2rem; }
+.print-sheet li { margin: 6px 0; }
+.print-foot { margin-top: 18px; font-size: 0.9rem; color: var(--ink-soft); }
 .toast {
   position: fixed;
   right: 16px;
@@ -471,11 +563,14 @@ legend { padding: 0 6px; font-size: 0.86rem; font-weight: 650; color: var(--ink-
 .modal[hidden] { display: none; }
 .modal-card {
   width: min(460px, 100%);
+  max-height: min(92vh, 860px);
+  overflow: auto;
   background: var(--card);
   border-radius: 18px;
   padding: 20px;
   box-shadow: var(--shadow);
 }
+.modal-wide { width: min(920px, 100%); }
 .modal-card h2 { font-family: var(--serif); font-size: 1.6rem; margin-bottom: 8px; }
 .modal-card p { color: var(--ink-soft); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
@@ -488,6 +583,50 @@ legend { padding: 0 6px; font-size: 0.86rem; font-weight: 650; color: var(--ink-
 }
 @media (max-width: 640px) {
   .kpi-grid { grid-template-columns: 1fr; }
+  .form-grid { grid-template-columns: 1fr; }
+  .topbar { flex-wrap: wrap; align-items: flex-start; }
+  .topbar h1 { min-width: 0; }
+  .top-meta { width: 100%; justify-content: flex-start; }
+  .count { margin-left: 0; width: 100%; }
+  .search { min-width: 0; flex: 1 1 100%; }
+  .toolbar-actions, .sample-banner .btn, .handoff .btn { width: 100%; }
+  .clients td[data-label="Documents"] { flex-wrap: wrap; }
+  .clients td[data-label="Documents"] .mini-bar { flex: 1 1 100%; }
+  .detail-head { flex-direction: column; align-items: stretch; gap: 10px; }
+  .stage-label select { width: 100%; min-width: 0; }
+  .facts { grid-template-columns: 1fr; }
+  .facts { grid-template-columns: 1fr; }
+  .modal { padding: 10px; align-items: start; }
+  .modal-card, .modal-wide { width: 100%; }
+  .modal-actions { flex-wrap: wrap; }
+  .modal-actions .btn { flex: 1 1 auto; }
+  table.clients { min-width: 0; }
+  .clients thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+  .clients tr { display: block; padding: 12px 14px; }
+  .clients td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    border: 0;
+    padding: 4px 0;
+  }
+  .clients td:first-child { display: block; padding-bottom: 6px; }
+  .clients td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 0.72rem;
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .clients td:first-child::before { content: none; }
 }
 @media (max-width: 860px) {
   .icon-btn { display: inline-flex; align-items: center; justify-content: center; }
@@ -505,4 +644,32 @@ legend { padding: 0 6px; font-size: 0.86rem; font-weight: 650; color: var(--ink-
   .view { padding-left: 0; padding-right: 0; }
   .check-row { grid-template-columns: 1fr; }
   .topbar h1 { font-size: 1.45rem; }
+  .board { margin-right: -16px; padding-right: 16px; }
+}
+
+@media print {
+  @page { margin: 0.7in; }
+  body.print-client { background: white; }
+  body.print-client .sidebar,
+  body.print-client .topbar,
+  body.print-client .sample-banner,
+  body.print-client .storage-note,
+  body.print-client .toast,
+  body.print-client .modal,
+  body.print-client .nav-backdrop,
+  body.print-client #view > :not(.print-sheet) { display: none !important; }
+  body.print-client .app,
+  body.print-client .workspace,
+  body.print-client .view {
+    display: block;
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+    background: white;
+    margin: 0;
+    padding: 0;
+  }
+  body.print-client .print-sheet { display: block !important; color: black; }
+  body.print-client .print-sheet h1,
+  body.print-client .print-sheet h2 { color: black; }
 }
