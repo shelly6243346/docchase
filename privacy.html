@@ -31,8 +31,10 @@
       <h2>What stays on this device</h2>
       <ul>
         <li>The waitlist form stores name, email, firm name, and firm size in local storage under <code>docchase.waitlist.v1</code>.</li>
-        <li>The app stores the firm, preparers, tax year, filing deadline, clients, checklist changes, pipeline moves, and reminder settings under <code>docchase.demo.v1</code>.</li>
+        <li>The app stores the firm, optional reply-to email, preparers, tax year, filing deadline, clients, checklist changes, pipeline moves, and reminder settings under <code>docchase.demo.v1</code>.</li>
         <li>Import CSV reads a file you choose and keeps the rows in that same local storage. Export CSV downloads a file to this computer. Neither one is uploaded.</li>
+        <li>Download backup writes a JSON file to this computer. Restore from backup reads a JSON file you choose and, after confirmation, replaces the workspace in this browser. Neither one is uploaded.</li>
+        <li>A client checklist link puts a snapshot of one client's outstanding and received document names in the URL hash. That page does not load the staff workspace and does not upload files.</li>
         <li>Choosing a file in the upload portal uses the file name only. The app does not read or upload the contents.</li>
       </ul>
       <h2>What this prototype does not do</h2>

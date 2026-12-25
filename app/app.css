@@ -250,8 +250,28 @@ input, select, textarea {
   min-height: 42px;
 }
 textarea { min-height: 96px; resize: vertical; width: 100%; }
-.checkline { flex-direction: row; align-items: center; gap: 8px; font-weight: 500; color: var(--ink); min-height: 42px; }
-.checkline input { min-height: 0; width: 16px; height: 16px; }
+.checkline,
+.toolbar label.checkline,
+.cadence label.checkline,
+.settings label.checkline,
+form.panel > label.checkline {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  color: var(--ink);
+  min-height: 42px;
+}
+.checkline input,
+.cadence input[type="checkbox"],
+.settings input[type="checkbox"],
+form.panel input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  flex: none;
+  padding: 0;
+}
 .count { margin-left: auto; align-self: center; color: var(--muted); }
 .toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
@@ -285,6 +305,24 @@ td .sub { display: block; }
 }
 .lede { font-size: 1.05rem; margin-top: 4px; }
 .detail-head { align-items: end; margin-bottom: 12px; }
+.detail-actions { margin-top: 10px; }
+.checklist-tools { margin: 10px 0 4px; }
+.include-link { margin-top: 10px; }
+.backup-panel { margin-top: 14px; padding-bottom: 16px; }
+.backup-panel h2 {
+  font-family: var(--serif);
+  font-weight: 560;
+  font-size: 1.35rem;
+  letter-spacing: -0.03em;
+}
+.backup-panel p { margin: 8px 0 12px; color: var(--ink-soft); }
+.file-btn { position: relative; overflow: hidden; }
+.file-btn input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
 .stage-label select { min-width: 210px; }
 .progress-panel { margin-bottom: 14px; }
 .progress-copy { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -476,9 +514,11 @@ legend { padding: 0 6px; font-size: 0.86rem; font-weight: 650; color: var(--ink-
 }
 .empty-block p { margin: 8px 0 14px; }
 .contact, .letter, .side-firm, .chip { overflow-wrap: anywhere; }
-#setup-form { display: flex; flex-direction: column; gap: 12px; }
+#setup-form, #client-form, #item-form { display: flex; flex-direction: column; gap: 12px; }
 #setup-form > label,
 #setup-form .form-grid label,
+#client-form > label,
+#item-form > label,
 .modal-card .file-pick {
   display: flex;
   flex-direction: column;
@@ -490,6 +530,10 @@ legend { padding: 0 6px; font-size: 0.86rem; font-weight: 650; color: var(--ink-
 }
 #setup-form input,
 #setup-form textarea,
+#client-form input,
+#client-form select,
+#client-form textarea,
+#item-form input,
 .modal-card .file-pick input { width: 100%; }
 #setup-form .checkline { font-weight: 550; color: var(--ink); }
 .modal-actions-start { justify-content: flex-start; margin-top: 0; }
@@ -589,7 +633,7 @@ legend { padding: 0 6px; font-size: 0.86rem; font-weight: 650; color: var(--ink-
   .top-meta { width: 100%; justify-content: flex-start; }
   .count { margin-left: 0; width: 100%; }
   .search { min-width: 0; flex: 1 1 100%; }
-  .toolbar-actions, .sample-banner .btn, .handoff .btn { width: 100%; }
+  .toolbar-actions, .sample-banner .btn, .handoff .btn, .detail-actions .btn, .checklist-tools .btn, .backup-panel .btn, .file-btn { width: 100%; }
   .clients td[data-label="Documents"] { flex-wrap: wrap; }
   .clients td[data-label="Documents"] .mini-bar { flex: 1 1 100%; }
   .detail-head { flex-direction: column; align-items: stretch; gap: 10px; }

@@ -874,7 +874,8 @@
     return text.split(/\s+/)[0];
   }
 
-  function handoffMessage(client, firmName) {
+  function handoffMessage(client, firmName, options) {
+    options = options || {};
     var lines = missingLines(client);
     var firm = String(firmName || "").trim() || "Your firm";
     var year = client.taxYear;
@@ -884,18 +885,393 @@
       return { ready: false, lines: [], subject: subject, body: "" };
     }
     var bullets = lines.map(function (line) { return "• " + line; }).join("\n");
-    var body = [
+    var parts = [
       "Hello " + first + ",",
       "",
       firm + " still needs these documents for your " + year + " return:",
       "",
       bullets,
       "",
-      "This note lists only what is still missing. Once each item is in, you will not be asked for it again.",
+      "This note lists only what is still missing. Once each item is in, you will not be asked for it again."
+    ];
+    var link = String(options.checklistUrl || "").trim();
+    if (options.includeLink && link) {
+      parts.push("");
+      parts.push("You can review the current checklist here:");
+      parts.push(link);
+      parts.push("That page is a snapshot from the firm. Email the files to the office. DocChase does not receive uploads.");
+    }
+    parts.push("");
+    parts.push(firm);
+    return { ready: true, lines: lines, subject: subject, body: parts.join("\n") };
+  }
+
+  var ADD_ENTITY_CHOICES = [
+    { value: "1040", label: "1040", filing: "1040", key: "1040" },
+    { value: "Schedule C", label: "Schedule C", filing: "Schedule C", key: "schedule-c" },
+    { value: "1120-S", label: "1120-S", filing: "1120-S", key: "1120-s" },
+    { value: "1065", label: "1065", filing: "1065", key: "1065" }
+  ];
+
+  function addEntityChoices() {
+    return ADD_ENTITY_CHOICES.slice();
+  }
+
+  function filingForEntityChoice(value) {
+    var raw = String(value || "").trim();
+    for (var i = 0; i < ADD_ENTITY_CHOICES.length; i += 1) {
+      if (ADD_ENTITY_CHOICES[i].value === raw) return ADD_ENTITY_CHOICES[i].filing;
+    }
+    var entity = normalizeEntity(raw);
+    return ENTITY_TITLES[entity.key] ? raw || ENTITY_TITLES[entity.key] : raw || "1040";
+  }
+
+  function itemsFromCustomDocs(text) {
+    return splitDocs(text).map(function (docName) {
+      var mapped = mapDocName(docName);
+      return blankItem(mapped.docType, mapped.label, mapped.payer);
+    });
+  }
+
+  function assignItemIds(clientId, items, existingItems) {
+    var taken = {};
+    (existingItems || []).forEach(function (item) {
+      if (item && item.id) taken[item.id] = true;
+    });
+    return (items || []).map(function (item, index) {
+      var copy = blankItem(item.docType || "other", item.label, item.payer);
+      var n = index + 1;
+      var id = clientId + "-" + n;
+      while (taken[id]) {
+        n += 1;
+        id = clientId + "-" + n;
+      }
+      taken[id] = true;
+      copy.id = id;
+      return copy;
+    });
+  }
+
+  function emailTaken(email, clients, exceptId) {
+    var key = String(email || "").trim().toLowerCase();
+    if (!key) return false;
+    for (var i = 0; i < (clients || []).length; i += 1) {
+      var client = clients[i];
+      if (exceptId && client.id === exceptId) continue;
+      if (String(client.email || "").trim().toLowerCase() === key) return true;
+    }
+    return false;
+  }
+
+  function validateClientFields(input, clients, exceptId) {
+    input = input || {};
+    var errors = {};
+    var name = String(input.name || "").trim();
+    var email = String(input.email || "").trim();
+    var preparer = String(input.preparer || "").trim();
+    if (!name) errors.name = "Enter the client name.";
+    if (!validEmail(email)) errors.email = "Enter a valid email address.";
+    else if (emailTaken(email, clients, exceptId)) errors.email = "That email is already on the client list.";
+    if (!preparer) errors.preparer = "Choose or enter a preparer.";
+    return {
+      ok: !errors.name && !errors.email && !errors.preparer,
+      errors: errors,
+      name: name,
+      email: email,
+      preparer: preparer,
+      entityType: String(input.entityType || input.filing || "1040").trim() || "1040",
+      customDocs: String(input.customDocs || "").trim()
+    };
+  }
+
+  function createClient(input, settings, existing, now) {
+    var checked = validateClientFields(input, existing);
+    if (!checked.ok) return { ok: false, errors: checked.errors, client: null };
+    var today = now || new Date();
+    var id = uniqueClientId(checked.name, existing);
+    var entity = normalizeEntity(checked.entityType);
+    var customItems = itemsFromCustomDocs(checked.customDocs);
+    var fromCustom = customItems.length > 0;
+    var items = assignItemIds(id, fromCustom ? customItems : templateItems(entity.key));
+    var filing = filingForEntityChoice(checked.entityType);
+    var client = {
+      id: id,
+      name: checked.name,
+      entityName: "",
+      filing: filing,
+      email: checked.email,
+      phone: "",
+      preparer: checked.preparer,
+      stage: "requested",
+      taxYear: Number(settings && settings.taxYear) || 2026,
+      requestedAt: formatISODate(today),
+      profile: fromCustom
+        ? "Added in this browser. The checklist is the custom starting list."
+        : "Added in this browser. The checklist was generated from the entity type.",
+      checklist: items,
+      sentReminders: [],
+      activity: [{
+        id: id + "-a1",
+        at: today.toISOString(),
+        text: "Client added. " + items.length + (items.length === 1 ? " document is" : " documents are") + " outstanding."
+      }]
+    };
+    return { ok: true, errors: {}, client: client };
+  }
+
+  function applyClientEdits(client, input, clients) {
+    var checked = validateClientFields(input, clients, client && client.id);
+    if (!client) return { ok: false, errors: { name: "That client is not in this browser." } };
+    if (!checked.ok) return { ok: false, errors: checked.errors };
+    var changes = [];
+    if (client.name !== checked.name) changes.push("name");
+    if (client.email !== checked.email) changes.push("email");
+    var filing = filingForEntityChoice(checked.entityType);
+    if (client.filing !== filing) changes.push("entity type");
+    if (client.preparer !== checked.preparer) changes.push("preparer");
+    client.name = checked.name;
+    client.email = checked.email;
+    client.filing = filing;
+    client.preparer = checked.preparer;
+    return { ok: true, errors: {}, changes: changes };
+  }
+
+  function addChecklistItem(client, label, payer) {
+    if (!client) return { ok: false, error: "That client is not in this browser." };
+    var text = String(label || "").trim();
+    if (!text) return { ok: false, error: "Enter a document label or form name." };
+    var mapped = mapDocName(text);
+    var source = String(payer || "").trim() || mapped.payer || "";
+    var itemLabel = mapped.label || text;
+    if (mapped.payer && !String(payer || "").trim()) itemLabel = mapped.label;
+    var item = blankItem(mapped.docType, itemLabel, source);
+    var assigned = assignItemIds(client.id, [item], client.checklist);
+    client.checklist = (client.checklist || []).concat(assigned);
+    syncStage(client);
+    return { ok: true, item: assigned[0] };
+  }
+
+  function removeChecklistItem(client, itemId) {
+    if (!client) return { ok: false, error: "That client is not in this browser." };
+    var found = null;
+    var next = [];
+    (client.checklist || []).forEach(function (item) {
+      if (item.id === itemId) found = item;
+      else next.push(item);
+    });
+    if (!found) return { ok: false, error: "That document is not on this checklist." };
+    client.checklist = next;
+    syncStage(client);
+    return { ok: true, item: found };
+  }
+
+  function itemDisplayName(item) {
+    if (!item) return "";
+    return item.payer ? item.label + " — " + item.payer : item.label;
+  }
+
+  function bytesToBinary(bytes) {
+    var chunk = 0x8000;
+    var parts = [];
+    for (var i = 0; i < bytes.length; i += chunk) {
+      parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunk)));
+    }
+    return parts.join("");
+  }
+
+  function utf8ToBase64Url(text) {
+    var encoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
+    var bytes;
+    if (encoder) bytes = encoder.encode(String(text || ""));
+    else {
+      var encoded = unescape(encodeURIComponent(String(text || "")));
+      bytes = new Uint8Array(encoded.length);
+      for (var i = 0; i < encoded.length; i += 1) bytes[i] = encoded.charCodeAt(i);
+    }
+    var b64 = typeof btoa === "function"
+      ? btoa(bytesToBinary(bytes))
+      : Buffer.from(bytes).toString("base64");
+    return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  }
+
+  function base64UrlToUtf8(value) {
+    var raw = String(value || "").replace(/-/g, "+").replace(/_/g, "/");
+    if (!raw) throw new Error("empty");
+    while (raw.length % 4) raw += "=";
+    var bin;
+    if (typeof atob === "function") bin = atob(raw);
+    else bin = Buffer.from(raw, "base64").toString("binary");
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    if (typeof TextDecoder !== "undefined") return new TextDecoder().decode(bytes);
+    var escaped = "";
+    for (var j = 0; j < bytes.length; j += 1) escaped += "%" + ("0" + bytes[j].toString(16)).slice(-2);
+    return decodeURIComponent(escaped);
+  }
+
+  function clientSnapshot(client, settings) {
+    settings = settings || {};
+    var outstanding = outstandingItems(client).map(itemDisplayName);
+    var received = (client.checklist || []).filter(function (item) {
+      return item.status === "received";
+    }).map(itemDisplayName);
+    var payload = {
+      v: 1,
+      f: String(settings.firmName || "").trim() || "Your firm",
+      n: greetingName(client.name),
+      y: Number(client.taxYear) || Number(settings.taxYear) || 2026,
+      d: String(settings.taxDeadline || "").slice(0, 10),
+      o: outstanding,
+      r: received
+    };
+    var reply = String(settings.replyToEmail || "").trim();
+    if (reply) payload.e = reply;
+    return payload;
+  }
+
+  function encodeClientSnapshot(payload) {
+    return utf8ToBase64Url(JSON.stringify(payload));
+  }
+
+  function decodeClientSnapshot(hash) {
+    var raw = String(hash || "");
+    var marker = raw.indexOf("d=");
+    var token = marker === -1 ? raw.replace(/^#/, "") : raw.slice(marker + 2);
+    token = token.split("&")[0].split("#")[0].trim();
+    if (!token) return { ok: false, error: "missing", payload: null };
+    try {
+      var parsed = JSON.parse(base64UrlToUtf8(token));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { ok: false, error: "malformed", payload: null };
+      }
+      var firm = String(parsed.f || parsed.firmName || "").trim();
+      var first = String(parsed.n || parsed.firstName || "").trim();
+      var year = Number(parsed.y != null ? parsed.y : parsed.taxYear);
+      var deadline = String(parsed.d || parsed.deadline || "").slice(0, 10);
+      var outstanding = parsed.o || parsed.outstanding;
+      var received = parsed.r || parsed.received;
+      if (!firm || !first || !isFinite(year) || year < 2000 || year > 2100) {
+        return { ok: false, error: "malformed", payload: null };
+      }
+      if (!Array.isArray(outstanding) || !Array.isArray(received)) {
+        return { ok: false, error: "malformed", payload: null };
+      }
+      var reply = String(parsed.e || parsed.replyToEmail || "").trim();
+      if (reply && !validEmail(reply)) reply = "";
+      return {
+        ok: true,
+        error: "",
+        payload: {
+          firmName: firm,
+          replyToEmail: reply,
+          firstName: first,
+          taxYear: year,
+          deadline: deadline,
+          outstanding: outstanding.map(function (line) { return String(line || "").trim(); }).filter(Boolean),
+          received: received.map(function (line) { return String(line || "").trim(); }).filter(Boolean)
+        }
+      };
+    } catch (err) {
+      return { ok: false, error: "malformed", payload: null };
+    }
+  }
+
+  function clientViewUrl(baseHref, payload) {
+    var root = String(baseHref || "");
+    if (root.slice(-1) !== "/") root += "/";
+    return root + "#d=" + encodeClientSnapshot(payload);
+  }
+
+  function clientMailto(payload) {
+    var firm = payload.firmName || "the firm";
+    var year = payload.taxYear;
+    var missing = payload.outstanding || [];
+    var subject = year + " tax documents for " + firm;
+    var lines = [
+      "Hello,",
       "",
-      firm
-    ].join("\n");
-    return { ready: true, lines: lines, subject: subject, body: body };
+      "Attached are documents for my " + year + " return with " + firm + "."
+    ];
+    if (missing.length) {
+      lines.push("");
+      lines.push("The checklist still lists:");
+      missing.forEach(function (line) { lines.push("• " + line); });
+    } else {
+      lines.push("");
+      lines.push("The checklist currently shows nothing outstanding.");
+    }
+    lines.push("");
+    lines.push("Thank you.");
+    var recipient = payload.replyToEmail && validEmail(payload.replyToEmail) ? payload.replyToEmail : "";
+    return {
+      href: "mailto:" + recipient +
+        "?subject=" + encodeURIComponent(subject) +
+        "&body=" + encodeURIComponent(lines.join("\n")),
+      subject: subject,
+      body: lines.join("\n"),
+      recipient: recipient
+    };
+  }
+
+  function backupPayload(state, now) {
+    return {
+      kind: "docchase-backup",
+      version: 1,
+      exportedAt: (now || new Date()).toISOString(),
+      settings: state.settings,
+      clients: state.clients
+    };
+  }
+
+  function backupFilename(date) {
+    return "docchase-backup-" + formatISODate(date || new Date()) + ".json";
+  }
+
+  function validateBackup(parsed) {
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false, error: "That file is not a DocChase backup object." };
+    }
+    var settings = parsed.settings;
+    var clients = parsed.clients;
+    if (parsed.kind && parsed.kind !== "docchase-backup") {
+      return { ok: false, error: "That JSON file is not a DocChase workspace backup." };
+    }
+    if (parsed.version != null && Number(parsed.version) !== 1) {
+      return { ok: false, error: "This backup version is not supported." };
+    }
+    if (!settings || typeof settings !== "object") {
+      return { ok: false, error: "The backup is missing firm settings." };
+    }
+    if (!settings.cadence || typeof settings.cadence !== "object") {
+      return { ok: false, error: "The backup is missing reminder cadence settings." };
+    }
+    if (!String(settings.firmName || "").trim()) {
+      return { ok: false, error: "The backup is missing a firm name." };
+    }
+    if (!Array.isArray(clients)) {
+      return { ok: false, error: "The backup is missing the client list." };
+    }
+    for (var i = 0; i < clients.length; i += 1) {
+      var client = clients[i];
+      if (!client || typeof client !== "object") {
+        return { ok: false, error: "Client " + (i + 1) + " is not a valid record." };
+      }
+      if (!String(client.id || "").trim() || !String(client.name || "").trim()) {
+        return { ok: false, error: "Client " + (i + 1) + " is missing an id or name." };
+      }
+      if (!Array.isArray(client.checklist)) {
+        return { ok: false, error: client.name + " is missing a checklist." };
+      }
+    }
+    return {
+      ok: true,
+      error: "",
+      state: {
+        version: 1,
+        settings: settings,
+        clients: clients
+      }
+    };
   }
 
   root.DocChase = {
@@ -928,6 +1304,23 @@
     exportRosterRows: exportRosterRows,
     exportFilename: exportFilename,
     handoffMessage: handoffMessage,
-    greetingName: greetingName
+    greetingName: greetingName,
+    addEntityChoices: addEntityChoices,
+    itemsFromCustomDocs: itemsFromCustomDocs,
+    validateClientFields: validateClientFields,
+    createClient: createClient,
+    applyClientEdits: applyClientEdits,
+    addChecklistItem: addChecklistItem,
+    removeChecklistItem: removeChecklistItem,
+    itemDisplayName: itemDisplayName,
+    clientSnapshot: clientSnapshot,
+    encodeClientSnapshot: encodeClientSnapshot,
+    decodeClientSnapshot: decodeClientSnapshot,
+    clientViewUrl: clientViewUrl,
+    clientMailto: clientMailto,
+    backupPayload: backupPayload,
+    backupFilename: backupFilename,
+    validateBackup: validateBackup,
+    validEmail: validEmail
   };
 })(typeof window !== "undefined" ? window : globalThis);

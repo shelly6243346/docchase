@@ -32,6 +32,8 @@
     version: 1,
     settings: {
       firmName: "Oster & Lane",
+      replyToEmail: "documents@osterlane.example",
+      includeClientLink: true,
       taxYear: 2026,
       taxDeadline: "2027-04-15",
       preparers: ["Alicia Romero", "Ben Cho", "Naomi Ivers"],

@@ -19,7 +19,10 @@
     lastMatch: null,
     undo: null,
     modalKind: "",
-    csvParsed: null
+    csvParsed: null,
+    pendingBackup: null,
+    pendingDeleteId: "",
+    pendingRemoveItem: null
   };
 
   function esc(value) {
@@ -51,6 +54,9 @@
     settings.taxYear = isFinite(year) && year >= 2000 && year <= 2100 ? year : 2026;
     if (settings.mode !== "firm" && settings.mode !== "sample") settings.mode = "sample";
     if (typeof settings.sampleClientsKept !== "boolean") settings.sampleClientsKept = false;
+    if (typeof settings.replyToEmail !== "string") settings.replyToEmail = "";
+    else settings.replyToEmail = settings.replyToEmail.trim();
+    if (typeof settings.includeClientLink !== "boolean") settings.includeClientLink = true;
     if (!Array.isArray(settings.preparers)) {
       var seen = {};
       settings.preparers = [];
@@ -347,7 +353,7 @@
     });
 
     var attentionHtml = !state.clients.length
-      ? "<li class=\"empty\">No clients yet. Import a CSV from Clients, or set up your firm.</li>"
+      ? "<li class=\"empty\">No clients yet. Add a client or import a CSV from Clients, or set up your firm.</li>"
       : attention.length ? attention.map(function (client) {
       var open = DocChase.outstandingItems(client);
       var wrong = open.filter(function (item) { return item.wrongYear; }).length;
@@ -417,7 +423,8 @@
         "<label>Preparer<span class=\"sr-only\"> filter</span><select id=\"filter-preparer\">" + prepFilter + "</select></label>" +
         "<label class=\"checkline\"><input id=\"filter-open\" type=\"checkbox\"" + (ui.openOnly ? " checked" : "") + "> Outstanding only</label>" +
         "<div class=\"toolbar-actions\">" +
-          "<button type=\"button\" class=\"btn btn-primary\" data-action=\"import-open\">Import CSV</button>" +
+          "<button type=\"button\" class=\"btn btn-primary\" data-action=\"client-add-open\">Add client</button>" +
+          "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"import-open\">Import CSV</button>" +
           "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"export-csv\">Export CSV</button>" +
         "</div>" +
         "<p class=\"count\" id=\"client-count\">" + rows.length + " shown</p>" +
@@ -426,9 +433,10 @@
       return toolbar +
         "<section class=\"panel empty-block\">" +
           "<h2>No clients yet</h2>" +
-          "<p>Import a roster, or restore the sample firm and look through a full season.</p>" +
+          "<p>Add one client, import a roster, or restore the sample firm and look through a full season.</p>" +
           "<div class=\"form-row\">" +
-            "<button type=\"button\" class=\"btn btn-primary\" data-action=\"import-open\">Import CSV</button>" +
+            "<button type=\"button\" class=\"btn btn-primary\" data-action=\"client-add-open\">Add client</button>" +
+            "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"import-open\">Import CSV</button>" +
             "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"reset-open\">Reset demo data</button>" +
           "</div>" +
         "</section>";
@@ -487,8 +495,13 @@
       }
       return "<li class=\"check-row\"><div><span class=\"pill status-" + status.key + "\">" + status.label + "</span></div>" +
         "<div><strong>" + esc(item.label) + "</strong><span class=\"sub\">" + esc(item.payer || "No payer") + "</span></div>" +
-        "<div class=\"check-actions\">" + file + "</div></li>";
+        "<div class=\"check-actions\">" + file +
+          "<button type=\"button\" class=\"btn btn-ghost btn-small\" data-action=\"item-remove-open\" data-client=\"" + esc(client.id) + "\" data-item=\"" + esc(item.id) + "\">Remove item</button>" +
+        "</div></li>";
     }).join("");
+    if (!checks) {
+      checks = "<li class=\"empty\">No documents on this checklist yet. Add an item the firm still needs.</li>";
+    }
 
     var sent = (client.sentReminders || []).map(function (entry) {
       return "<li><span class=\"dot sent\"></span><div><strong>" + esc(entry.channel === "text" ? "Text reminder sent" : "Email reminder sent") + "</strong><span>" +
@@ -515,20 +528,29 @@
       "<p class=\"back\"><a href=\"#/clients\">All clients</a></p>" +
       "<header class=\"detail-head\">" +
         "<div><p class=\"kicker\">" + esc(client.taxYear) + " checklist</p><p class=\"lede\">" + esc(DocChase.clientMeta(client)) + "</p>" +
-          "<p class=\"contact\">" + esc(client.phone ? client.email + " · " + client.phone : client.email) + "</p></div>" +
+          "<p class=\"contact\">" + esc(client.phone ? client.email + " · " + client.phone : client.email) + "</p>" +
+          "<div class=\"form-row detail-actions\">" +
+            "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"client-edit-open\" data-client=\"" + esc(client.id) + "\">Edit client</button>" +
+            "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"client-delete-open\" data-client=\"" + esc(client.id) + "\">Delete client</button>" +
+          "</div></div>" +
         "<label class=\"stage-label\">Stage<select data-action=\"move-stage\" data-client=\"" + esc(client.id) + "\" aria-label=\"Move " + esc(client.name) + "\">" +
           stageOptions(client.stage) + "</select></label>" +
       "</header>" +
       "<section class=\"panel progress-panel\">" +
         "<div class=\"progress-copy\"><strong>" + got + " of " + total + " received</strong><span>" + open + " still open · " + esc(client.preparer) + "</span></div>" +
         "<div class=\"bar\" aria-hidden=\"true\"><i style=\"width:" + width + "%\"></i></div>" +
-        "<p class=\"profile\">From last year's profile: " + esc(client.profile) + "</p>" +
+        "<p class=\"profile\">" + esc(client.profile) + "</p>" +
       "</section>" +
       handoffPanelHtml(client) +
       "<div class=\"detail-grid\">" +
         "<section class=\"panel\"><header class=\"panel-head\"><h2>Checklist</h2>" +
           "<a href=\"#/portal/" + esc(client.id) + "\">Open upload link</a></header>" +
-          "<p class=\"link-note\">One link for this checklist: <code>#/portal/" + esc(client.id) + "</code>. In this prototype it opens the simulated portal.</p>" +
+          "<p class=\"link-note\">Staff simulation: <code>#/portal/" + esc(client.id) + "</code>. The client-facing page is a snapshot link, not a live portal.</p>" +
+          "<div class=\"form-row checklist-tools\">" +
+            "<button type=\"button\" class=\"btn btn-primary\" data-action=\"copy-client-link\" data-client=\"" + esc(client.id) + "\">Copy client link</button>" +
+            "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"preview-client-view\" data-client=\"" + esc(client.id) + "\">Preview client view</button>" +
+            "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"item-add-open\" data-client=\"" + esc(client.id) + "\">Add document</button>" +
+          "</div>" +
           "<ul class=\"checks\">" + checks + "</ul></section>" +
         "<div class=\"stack-col\">" +
           "<section class=\"panel\"><header class=\"panel-head\"><h2>Reminder timeline</h2><a href=\"#/reminders/" + esc(client.id) + "\">Preview</a></header>" +
@@ -539,14 +561,37 @@
       printSheetHtml(client);
   }
 
+  function includeLinkChecked() {
+    return state.settings.includeClientLink !== false;
+  }
+
+  function includeLinkToggleHtml(id) {
+    return "<label class=\"checkline include-link\"><input id=\"" + esc(id) + "\" type=\"checkbox\" data-action=\"toggle-client-link\"" +
+      (includeLinkChecked() ? " checked" : "") + "> Include the client checklist link in the reminder</label>";
+  }
+
+  function clientViewHref(client) {
+    var payload = DocChase.clientSnapshot(client, state.settings);
+    var base = new URL("../client/", location.href).href;
+    return DocChase.clientViewUrl(base, payload);
+  }
+
+  function currentHandoff(client) {
+    return DocChase.handoffMessage(client, state.settings.firmName, {
+      includeLink: includeLinkChecked(),
+      checklistUrl: clientViewHref(client)
+    });
+  }
+
   function handoffPanelHtml(client) {
-    var ready = DocChase.handoffMessage(client, state.settings.firmName).ready;
+    var ready = currentHandoff(client).ready;
     var note = ready
       ? "The note names only documents that are still missing. Copy it, open it in your email, or print the checklist. DocChase does not send it."
       : "Every expected document is in, so there is no reminder to send. You can still print a checklist that says nothing is outstanding.";
     return "<section class=\"panel handoff-panel\">" +
       "<header class=\"panel-head\"><h2>Send what is still missing</h2></header>" +
       "<p class=\"quiet\">" + note + "</p>" +
+      includeLinkToggleHtml("include-client-link-detail") +
       "<div class=\"handoff\">" +
         "<button type=\"button\" class=\"btn btn-primary\" data-action=\"copy-reminder\" data-client=\"" + esc(client.id) + "\">Copy reminder</button>" +
         "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"mailto-reminder\" data-client=\"" + esc(client.id) + "\">Open in Email</button>" +
@@ -647,6 +692,8 @@
             "<label class=\"checkline\"><input id=\"cadence-email\" type=\"checkbox\"" + (cadence.email ? " checked" : "") + "> Email</label>" +
             "<label class=\"checkline\"><input id=\"cadence-text\" type=\"checkbox\"" + (cadence.text ? " checked" : "") + "> Text message</label>" +
           "</fieldset>" +
+          includeLinkToggleHtml("include-client-link-cadence") +
+          "<p class=\"quiet\">The client link is a snapshot of one checklist. It does not upload files, and DocChase still does not send the reminder.</p>" +
           "<p class=\"form-error\" id=\"cadence-error\" role=\"alert\"></p>" +
           "<p class=\"quiet\" id=\"cadence-saved\">Saved in this browser as you edit.</p>" +
         "</form>" +
@@ -667,7 +714,7 @@
         : "<p class=\"empty\">Import a client before previewing a reminder.</p>";
     }
     var content = DocChase.reminderContent(client, state.settings.firmName);
-    var handoff = DocChase.handoffMessage(client, state.settings.firmName);
+    var handoff = currentHandoff(client);
     var channelsOff = !state.settings.cadence.email && !state.settings.cadence.text;
     if (content.suppressed || !handoff.ready) {
       return "<div class=\"suppressed\"><h3>Nothing to send</h3><p>Every expected document for this checklist is in, or the return is filed, so outreach stops.</p></div>";
@@ -688,11 +735,12 @@
       "<p class=\"quiet\">Missing items in this preview (" + handoff.lines.length + "). Received documents are left out.</p>" +
       "<ul class=\"missing-list\">" + missing + "</ul>" +
       "<div class=\"preview-grid\">" + emailBlock + textBlock + "</div>" +
+      includeLinkToggleHtml("include-client-link-reminders") +
       "<div class=\"handoff\">" +
         "<button type=\"button\" class=\"btn btn-primary\" data-action=\"copy-reminder\" data-client=\"" + esc(client.id) + "\">Copy reminder</button>" +
         "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"mailto-reminder\" data-client=\"" + esc(client.id) + "\">Open in Email</button>" +
       "</div>" +
-      "<p class=\"link-note\">Simulated checklist link: <a href=\"#/portal/" + esc(client.id) + "\">#/portal/" + esc(client.id) + "</a>. Print the checklist from the client page.</p>";
+      "<p class=\"link-note\">Client checklist snapshot: <a href=\"" + esc(clientViewHref(client)) + "\" target=\"_blank\" rel=\"noopener\">Preview client view</a>. Staff simulation remains at <a href=\"#/portal/" + esc(client.id) + "\">#/portal/" + esc(client.id) + "</a>.</p>";
   }
 
   function portalHtml() {
@@ -772,6 +820,9 @@
         "<h2>Firm</h2>" +
         "<label>Firm name<input id=\"firm-name\" type=\"text\" value=\"" + esc(settings.firmName) + "\" autocomplete=\"organization\"></label>" +
         "<p class=\"form-error\" id=\"firm-error\" role=\"alert\"></p>" +
+        "<label>Firm reply-to email<input id=\"firm-reply\" type=\"email\" value=\"" + esc(settings.replyToEmail || "") + "\" autocomplete=\"email\" placeholder=\"documents@yourfirm.example\"></label>" +
+        "<p class=\"form-error\" id=\"reply-error\" role=\"alert\"></p>" +
+        "<p class=\"quiet\">Optional. The client checklist page uses this address on Email documents. Leave it blank to open a draft with no recipient.</p>" +
         "<div class=\"form-grid\">" +
           "<label>Tax year<input id=\"tax-year\" type=\"number\" min=\"2020\" max=\"2035\" step=\"1\" value=\"" + esc(settings.taxYear || 2026) + "\"></label>" +
           "<label>Filing deadline<input id=\"tax-deadline\" type=\"date\" value=\"" + esc(settings.taxDeadline) + "\"></label>" +
@@ -783,6 +834,15 @@
         "<button type=\"submit\" class=\"btn btn-primary\">Save settings</button>" +
         "<p class=\"quiet\" id=\"settings-saved\">Stored in local storage on this browser.</p>" +
       "</form>" +
+      "<section class=\"panel backup-panel\">" +
+        "<h2>Workspace backup</h2>" +
+        "<p>Download the firm, clients, checklists, and reminder history in this browser as a JSON file. Restore replaces the current workspace after you confirm. Nothing is uploaded.</p>" +
+        "<div class=\"form-row\">" +
+          "<button type=\"button\" class=\"btn btn-primary\" data-action=\"backup-download\">Download backup (.json)</button>" +
+          "<label class=\"btn btn-ghost file-btn\">Restore from backup (.json)<input id=\"backup-file\" type=\"file\" accept=\".json,application/json\"></label>" +
+        "</div>" +
+        "<p class=\"form-error\" id=\"backup-error\" role=\"alert\"></p>" +
+      "</section>" +
       "<section class=\"panel setup-panel\">" +
         "<h2>Set up your firm</h2>" +
         "<p>Enter the firm, the season, and the preparers, then start from an empty list or keep the clients already here.</p>" +
@@ -851,23 +911,29 @@
 
   function saveSettings() {
     var nameInput = document.getElementById("firm-name");
+    var replyInput = document.getElementById("firm-reply");
     var yearInput = document.getElementById("tax-year");
     var dateInput = document.getElementById("tax-deadline");
     var preparerInput = document.getElementById("firm-preparers");
     var name = nameInput.value.trim();
+    var reply = replyInput ? replyInput.value.trim() : "";
     var year = Number(yearInput.value);
     var deadline = dateInput.value;
     var nameError = name ? "" : "Enter the firm name.";
+    var replyError = !reply || DocChase.validEmail(reply) ? "" : "Enter a valid reply-to email, or leave it blank.";
     var yearError = isFinite(year) && year >= 2020 && year <= 2035 ? "" : "Enter a tax year from 2020 to 2035.";
     var dateError = deadline ? "" : "Choose a filing deadline.";
     document.getElementById("firm-error").textContent = nameError;
+    if (document.getElementById("reply-error")) document.getElementById("reply-error").textContent = replyError;
     document.getElementById("year-error").textContent = yearError;
     document.getElementById("deadline-error").textContent = dateError;
     nameInput.setAttribute("aria-invalid", nameError ? "true" : "false");
+    if (replyInput) replyInput.setAttribute("aria-invalid", replyError ? "true" : "false");
     yearInput.setAttribute("aria-invalid", yearError ? "true" : "false");
     dateInput.setAttribute("aria-invalid", dateError ? "true" : "false");
-    if (nameError || yearError || dateError) return;
+    if (nameError || replyError || yearError || dateError) return;
     state.settings.firmName = name;
+    state.settings.replyToEmail = reply;
     state.settings.taxYear = year;
     state.settings.taxDeadline = deadline;
     state.settings.preparers = preparerInput.value.split(/\n+/).map(function (line) {
@@ -1040,6 +1106,371 @@
     if (ui.lastFocus && ui.lastFocus.focus) ui.lastFocus.focus();
   }
 
+  function entityOptionsHtml(selected) {
+    var choices = DocChase.addEntityChoices();
+    var known = {};
+    var html = choices.map(function (choice) {
+      known[choice.value] = true;
+      var on = selected === choice.value || selected === choice.filing ? " selected" : "";
+      return "<option value=\"" + esc(choice.value) + "\"" + on + ">" + esc(choice.label) + "</option>";
+    }).join("");
+    if (selected && !known[selected]) {
+      html = "<option value=\"" + esc(selected) + "\" selected>" + esc(selected) + "</option>" + html;
+    }
+    return html;
+  }
+
+  function preparerOptionsHtml(selected) {
+    var names = preparers();
+    if (selected && names.indexOf(selected) === -1) names = [selected].concat(names);
+    if (!names.length) names = ["Unassigned"];
+    return names.map(function (name) {
+      return "<option value=\"" + esc(name) + "\"" + (name === selected ? " selected" : "") + ">" + esc(name) + "</option>";
+    }).join("");
+  }
+
+  function rememberPreparer(name) {
+    var trimmed = String(name || "").trim();
+    if (!trimmed || trimmed === "Unassigned") return;
+    var list = state.settings.preparers || [];
+    if (list.indexOf(trimmed) === -1) {
+      list.push(trimmed);
+      state.settings.preparers = list;
+    }
+  }
+
+  function clientFormHtml(kind, client) {
+    var editing = kind === "edit";
+    var name = client ? client.name : "";
+    var email = client ? client.email : "";
+    var filing = client ? client.filing : "1040";
+    var preparer = client ? client.preparer : (defaultPreparer() || "Unassigned");
+    var title = editing ? "Edit client" : "Add client";
+    var submit = editing ? "Save client" : "Add client";
+    var docs = editing ? "" :
+      "<label>Starting missing docs<textarea id=\"client-docs\" rows=\"3\" placeholder=\"Optional. Example: W-2; Schedule K-1 from Oak Ridge LLC\"></textarea></label>" +
+      "<p class=\"quiet\">Leave this blank to use the checklist for the entity type. Separate custom items with semicolons.</p>";
+    return "<form id=\"client-form\" action=\"#\" method=\"post\" data-mode=\"" + (editing ? "edit" : "add") + "\" data-client=\"" + esc(client ? client.id : "") + "\">" +
+      "<h2 id=\"modal-title\">" + title + "</h2>" +
+      "<p>" + (editing
+        ? "Update the name, email, entity type, or preparer. The checklist stays as it is."
+        : "Add one person or entity. If you leave starting documents blank, DocChase builds the list from the entity type.") + "</p>" +
+      "<label>Client name<input id=\"client-name\" type=\"text\" value=\"" + esc(name) + "\" autocomplete=\"name\"></label>" +
+      "<p class=\"form-error\" id=\"client-name-error\" role=\"alert\"></p>" +
+      "<label>Email<input id=\"client-email\" type=\"email\" value=\"" + esc(email) + "\" autocomplete=\"email\"></label>" +
+      "<p class=\"form-error\" id=\"client-email-error\" role=\"alert\"></p>" +
+      "<label>Entity type<select id=\"client-entity\">" + entityOptionsHtml(filing) + "</select></label>" +
+      "<label>Preparer<select id=\"client-preparer\">" + preparerOptionsHtml(preparer) + "</select></label>" +
+      "<p class=\"form-error\" id=\"client-preparer-error\" role=\"alert\"></p>" +
+      docs +
+      "<div class=\"modal-actions\">" +
+        "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"modal-cancel\">Cancel</button>" +
+        "<button type=\"submit\" class=\"btn btn-primary\">" + submit + "</button>" +
+      "</div>" +
+    "</form>";
+  }
+
+  function openAddClient() {
+    ui.modalKind = "client-add";
+    openModal(clientFormHtml("add"));
+  }
+
+  function openEditClient(id) {
+    var client = findClient(id);
+    if (!client) return;
+    ui.modalKind = "client-edit";
+    openModal(clientFormHtml("edit", client));
+  }
+
+  function paintClientFormErrors(errors) {
+    var nameError = document.getElementById("client-name-error");
+    var emailError = document.getElementById("client-email-error");
+    var preparerError = document.getElementById("client-preparer-error");
+    if (nameError) nameError.textContent = errors.name || "";
+    if (emailError) emailError.textContent = errors.email || "";
+    if (preparerError) preparerError.textContent = errors.preparer || "";
+    var nameInput = document.getElementById("client-name");
+    var emailInput = document.getElementById("client-email");
+    var preparerInput = document.getElementById("client-preparer");
+    if (nameInput) nameInput.setAttribute("aria-invalid", errors.name ? "true" : "false");
+    if (emailInput) emailInput.setAttribute("aria-invalid", errors.email ? "true" : "false");
+    if (preparerInput) preparerInput.setAttribute("aria-invalid", errors.preparer ? "true" : "false");
+  }
+
+  function readClientForm() {
+    return {
+      name: (document.getElementById("client-name") || {}).value,
+      email: (document.getElementById("client-email") || {}).value,
+      entityType: (document.getElementById("client-entity") || {}).value,
+      preparer: (document.getElementById("client-preparer") || {}).value,
+      customDocs: (document.getElementById("client-docs") || {}).value
+    };
+  }
+
+  function saveClientForm(form) {
+    var mode = form.getAttribute("data-mode");
+    var input = readClientForm();
+    if (mode === "edit") {
+      var existing = findClient(form.getAttribute("data-client"));
+      var edited = DocChase.applyClientEdits(existing, input, state.clients);
+      if (!edited.ok) {
+        paintClientFormErrors(edited.errors);
+        return;
+      }
+      rememberPreparer(existing.preparer);
+      if (edited.changes.length) log(existing, "Updated client " + edited.changes.join(", ") + ".");
+      save();
+      closeModal();
+      toast("Client saved.");
+      render();
+      return;
+    }
+    var created = DocChase.createClient(input, state.settings, state.clients);
+    if (!created.ok) {
+      paintClientFormErrors(created.errors);
+      return;
+    }
+    rememberPreparer(created.client.preparer);
+    state.clients.push(created.client);
+    if (!ui.portalId) ui.portalId = created.client.id;
+    if (!ui.reminderId) ui.reminderId = created.client.id;
+    save();
+    closeModal();
+    toast("Client added.");
+    focusTitle = true;
+    location.hash = "#/clients/" + created.client.id;
+  }
+
+  function openDeleteClient(id) {
+    var client = findClient(id);
+    if (!client) return;
+    ui.modalKind = "client-delete";
+    ui.pendingDeleteId = id;
+    openModal(
+      "<h2 id=\"modal-title\">Delete " + esc(client.name) + "?</h2>" +
+      "<p>This removes the client, the checklist, reminder history, and activity from this browser. Download a backup first if you may need the roster later.</p>" +
+      "<div class=\"modal-actions\">" +
+        "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"modal-cancel\">Cancel</button>" +
+        "<button type=\"button\" class=\"btn btn-danger\" data-action=\"client-delete-confirm\">Delete client</button>" +
+      "</div>"
+    );
+  }
+
+  function confirmDeleteClient() {
+    var id = ui.pendingDeleteId;
+    var client = findClient(id);
+    if (!client) {
+      closeModal();
+      return;
+    }
+    var name = client.name;
+    state.clients = state.clients.filter(function (row) { return row.id !== id; });
+    if (ui.portalId === id) ui.portalId = firstOpenId();
+    if (ui.reminderId === id) ui.reminderId = firstOpenId();
+    if (ui.undo && ui.undo.clientId === id) ui.undo = null;
+    ui.pendingDeleteId = "";
+    save();
+    closeModal();
+    toast(name + " deleted.");
+    focusTitle = true;
+    location.hash = "#/clients";
+  }
+
+  function openAddItem(id) {
+    var client = findClient(id);
+    if (!client) return;
+    ui.modalKind = "item-add";
+    openModal(
+      "<form id=\"item-form\" action=\"#\" method=\"post\" data-client=\"" + esc(client.id) + "\">" +
+        "<h2 id=\"modal-title\">Add document</h2>" +
+        "<p>Add a line this client still needs. Stage, counts, and scheduled reminders update immediately.</p>" +
+        "<label>Label / form<input id=\"item-label\" type=\"text\" placeholder=\"Schedule K-1\" autocomplete=\"off\"></label>" +
+        "<p class=\"form-error\" id=\"item-label-error\" role=\"alert\"></p>" +
+        "<label>Payer / source<input id=\"item-payer\" type=\"text\" placeholder=\"Oak Ridge LLC\" autocomplete=\"off\"></label>" +
+        "<p class=\"quiet\">Optional. Example: Schedule K-1 — Oak Ridge LLC.</p>" +
+        "<div class=\"modal-actions\">" +
+          "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"modal-cancel\">Cancel</button>" +
+          "<button type=\"submit\" class=\"btn btn-primary\">Add document</button>" +
+        "</div>" +
+      "</form>"
+    );
+  }
+
+  function saveItemForm(form) {
+    var client = findClient(form.getAttribute("data-client"));
+    var label = ((document.getElementById("item-label") || {}).value || "").trim();
+    var payer = ((document.getElementById("item-payer") || {}).value || "").trim();
+    var error = document.getElementById("item-label-error");
+    if (!label) {
+      if (error) error.textContent = "Enter a document label or form name.";
+      return;
+    }
+    var result = DocChase.addChecklistItem(client, label, payer);
+    if (!result.ok) {
+      if (error) error.textContent = result.error;
+      return;
+    }
+    var item = result.item;
+    log(client, "Added " + DocChase.itemDisplayName(item) + " to the checklist.");
+    if (client.stage) {
+      log(client, "Checklist now has " + DocChase.receivedCount(client) + " of " + client.checklist.length + " received. Stage is " + DocChase.stageLabel(client.stage) + ".");
+    }
+    save();
+    closeModal();
+    toast("Document added.");
+    render();
+  }
+
+  function openRemoveItem(clientId, itemId) {
+    var client = findClient(clientId);
+    if (!client) return;
+    var item = null;
+    client.checklist.forEach(function (row) { if (row.id === itemId) item = row; });
+    if (!item) return;
+    ui.modalKind = "item-remove";
+    ui.pendingRemoveItem = { clientId: clientId, itemId: itemId };
+    openModal(
+      "<h2 id=\"modal-title\">Remove this document?</h2>" +
+      "<p>Remove " + esc(DocChase.itemDisplayName(item)) + " from " + esc(client.name) + "'s checklist. Counts, stage, and scheduled reminders update immediately.</p>" +
+      "<div class=\"modal-actions\">" +
+        "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"modal-cancel\">Cancel</button>" +
+        "<button type=\"button\" class=\"btn btn-danger\" data-action=\"item-remove-confirm\">Remove item</button>" +
+      "</div>"
+    );
+  }
+
+  function confirmRemoveItem() {
+    var pending = ui.pendingRemoveItem;
+    ui.pendingRemoveItem = null;
+    if (!pending) {
+      closeModal();
+      return;
+    }
+    var client = findClient(pending.clientId);
+    var result = DocChase.removeChecklistItem(client, pending.itemId);
+    if (!result.ok) {
+      closeModal();
+      toast(result.error);
+      return;
+    }
+    log(client, "Removed " + DocChase.itemDisplayName(result.item) + " from the checklist.");
+    log(client, "Checklist now has " + DocChase.receivedCount(client) + " of " + client.checklist.length + " received. Stage is " + DocChase.stageLabel(client.stage) + ".");
+    save();
+    closeModal();
+    toast("Document removed.");
+    render();
+  }
+
+  function copyClientLink(clientId) {
+    var client = findClient(clientId);
+    if (!client) return;
+    var href = clientViewHref(client);
+    copyText(href).then(function () {
+      toast("Client link copied. It is a snapshot of this checklist.");
+    }).catch(function () {
+      toast("Could not copy. Open Preview client view and copy the address.");
+    });
+  }
+
+  function previewClientView(clientId) {
+    var client = findClient(clientId);
+    if (!client) return;
+    window.open(clientViewHref(client), "_blank", "noopener");
+  }
+
+  function setIncludeClientLink(on) {
+    state.settings.includeClientLink = !!on;
+    save();
+    var detail = document.getElementById("include-client-link-detail");
+    var reminders = document.getElementById("include-client-link-reminders");
+    var cadence = document.getElementById("include-client-link-cadence");
+    if (detail) detail.checked = !!on;
+    if (reminders) reminders.checked = !!on;
+    if (cadence) cadence.checked = !!on;
+    var preview = document.getElementById("reminder-preview");
+    if (preview) preview.innerHTML = previewHtml(findClient(ui.reminderId));
+  }
+
+  function downloadBackup() {
+    var payload = DocChase.backupPayload(state, new Date());
+    downloadText(DocChase.backupFilename(new Date()), JSON.stringify(payload, null, 2), "application/json;charset=utf-8");
+    toast("Backup downloaded.");
+  }
+
+  function showBackupError(message) {
+    var slot = document.getElementById("backup-error");
+    if (slot) slot.textContent = message || "";
+    if (message) toast(message);
+  }
+
+  function ingestBackupFile(file) {
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var parsed;
+      try {
+        parsed = JSON.parse(String(reader.result || ""));
+      } catch (err) {
+        showBackupError("That file is not valid JSON.");
+        return;
+      }
+      var checked = DocChase.validateBackup(parsed);
+      if (!checked.ok) {
+        showBackupError(checked.error);
+        return;
+      }
+      showBackupError("");
+      ui.pendingBackup = checked.state;
+      ui.modalKind = "backup-restore";
+      var firm = checked.state.settings.firmName || "this firm";
+      var count = checked.state.clients.length;
+      openModal(
+        "<h2 id=\"modal-title\">Restore this backup?</h2>" +
+        "<p>This replaces the firm, clients, checklists, and reminder history in this browser with " +
+          esc(firm) + " (" + count + (count === 1 ? " client" : " clients") + "). The current workspace will be overwritten. Download a backup first if you still need it.</p>" +
+        "<div class=\"modal-actions\">" +
+          "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"modal-cancel\">Cancel</button>" +
+          "<button type=\"button\" class=\"btn btn-danger\" data-action=\"backup-restore-confirm\">Restore backup</button>" +
+        "</div>"
+      );
+    };
+    reader.onerror = function () {
+      showBackupError("That backup file could not be read on this computer.");
+    };
+    reader.readAsText(file);
+  }
+
+  function confirmRestoreBackup() {
+    var pending = ui.pendingBackup;
+    ui.pendingBackup = null;
+    if (!pending) {
+      closeModal();
+      return;
+    }
+    var next = {
+      version: 1,
+      settings: pending.settings,
+      clients: pending.clients
+    };
+    normalizeStored(next);
+    if (!next.clients.length && next.settings.mode !== "firm") next.settings.mode = "firm";
+    state = next;
+    ui.q = "";
+    ui.stage = "all";
+    ui.preparer = "all";
+    ui.openOnly = false;
+    ui.reminderId = firstOpenId();
+    ui.portalId = firstOpenId();
+    ui.portalName = "";
+    ui.lastMatch = null;
+    ui.undo = null;
+    ui.csvParsed = null;
+    save();
+    closeModal();
+    toast("Backup restored.");
+    render();
+  }
+
   function openReset() {
     ui.modalKind = "reset";
     openModal(
@@ -1055,6 +1486,7 @@
   function openSetup() {
     var settings = state.settings;
     var firmValue = settings.mode === "firm" ? settings.firmName : "";
+    var replyValue = settings.mode === "firm" ? (settings.replyToEmail || "") : "";
     var preparerValue = settings.mode === "firm" ? (settings.preparers || []).join("\n") : "";
     var keepLabel = settings.mode === "sample"
       ? "Keep sample clients to explore"
@@ -1066,6 +1498,9 @@
         "<p>Saved in this browser only. You can put the sample firm back anytime with Reset demo data.</p>" +
         "<label>Firm name<input id=\"setup-firm\" type=\"text\" value=\"" + esc(firmValue) + "\" placeholder=\"Harbor Tax &amp; Books\" autocomplete=\"organization\"></label>" +
         "<p class=\"form-error\" id=\"setup-firm-error\" role=\"alert\"></p>" +
+        "<label>Firm reply-to email<input id=\"setup-reply\" type=\"email\" value=\"" + esc(replyValue) + "\" placeholder=\"documents@yourfirm.example\" autocomplete=\"email\"></label>" +
+        "<p class=\"form-error\" id=\"setup-reply-error\" role=\"alert\"></p>" +
+        "<p class=\"quiet\">Optional. Clients use this address when they email documents from the checklist page.</p>" +
         "<div class=\"form-grid\">" +
           "<label>Tax year<input id=\"setup-year\" type=\"number\" min=\"2020\" max=\"2035\" step=\"1\" value=\"" + esc(settings.taxYear || 2026) + "\"></label>" +
           "<label>Filing deadline<input id=\"setup-deadline\" type=\"date\" value=\"" + esc(settings.taxDeadline || "2027-04-15") + "\"></label>" +
@@ -1257,7 +1692,7 @@
   function copyReminder(clientId) {
     var client = findClient(clientId);
     if (!client) return;
-    var message = DocChase.handoffMessage(client, state.settings.firmName);
+    var message = currentHandoff(client);
     if (!message.ready) {
       toast("Nothing to copy. This checklist has no missing documents.");
       return;
@@ -1272,7 +1707,7 @@
   function openMailto(clientId) {
     var client = findClient(clientId);
     if (!client) return;
-    var message = DocChase.handoffMessage(client, state.settings.firmName);
+    var message = currentHandoff(client);
     if (!message.ready) {
       toast("Nothing to send. This checklist has no missing documents.");
       return;
@@ -1304,21 +1739,26 @@
 
   function saveSetup(form) {
     var nameInput = document.getElementById("setup-firm");
+    var replyInput = document.getElementById("setup-reply");
     var yearInput = document.getElementById("setup-year");
     var dateInput = document.getElementById("setup-deadline");
     var name = nameInput.value.trim();
+    var reply = replyInput ? replyInput.value.trim() : "";
     var year = Number(yearInput.value);
     var deadline = dateInput.value;
     var nameError = name ? "" : "Enter the firm name.";
+    var replyError = !reply || DocChase.validEmail(reply) ? "" : "Enter a valid reply-to email, or leave it blank.";
     var yearError = isFinite(year) && year >= 2020 && year <= 2035 ? "" : "Enter a tax year from 2020 to 2035.";
     var dateError = deadline ? "" : "Choose a filing deadline.";
     document.getElementById("setup-firm-error").textContent = nameError;
+    if (document.getElementById("setup-reply-error")) document.getElementById("setup-reply-error").textContent = replyError;
     document.getElementById("setup-year-error").textContent = yearError;
     document.getElementById("setup-deadline-error").textContent = dateError;
     nameInput.setAttribute("aria-invalid", nameError ? "true" : "false");
+    if (replyInput) replyInput.setAttribute("aria-invalid", replyError ? "true" : "false");
     yearInput.setAttribute("aria-invalid", yearError ? "true" : "false");
     dateInput.setAttribute("aria-invalid", dateError ? "true" : "false");
-    if (nameError || yearError || dateError) return;
+    if (nameError || replyError || yearError || dateError) return;
     var choice = "keep";
     form.querySelectorAll("input[name='roster']").forEach(function (radio) {
       if (radio.checked) choice = radio.value;
@@ -1329,10 +1769,12 @@
     if (choice === "fresh") state.settings.sampleClientsKept = false;
     else if (state.settings.mode === "sample") state.settings.sampleClientsKept = true;
     state.settings.firmName = name;
+    state.settings.replyToEmail = reply;
     state.settings.taxYear = year;
     state.settings.taxDeadline = deadline;
     state.settings.preparers = preparers;
     state.settings.mode = "firm";
+    if (typeof state.settings.includeClientLink !== "boolean") state.settings.includeClientLink = true;
     if (choice === "fresh") {
       state.clients = [];
       ui.q = "";
@@ -1380,6 +1822,9 @@
     ui.lastMatch = null;
     ui.undo = null;
     ui.csvParsed = null;
+    ui.pendingBackup = null;
+    ui.pendingDeleteId = "";
+    ui.pendingRemoveItem = null;
     closeModal();
     if (location.hash !== "#/dashboard") {
       focusTitle = true;
@@ -1416,6 +1861,17 @@
     else if (action === "reset-open") openReset();
     else if (action === "setup-open") openSetup();
     else if (action === "import-open") openImport();
+    else if (action === "client-add-open") openAddClient();
+    else if (action === "client-edit-open") openEditClient(button.getAttribute("data-client"));
+    else if (action === "client-delete-open") openDeleteClient(button.getAttribute("data-client"));
+    else if (action === "client-delete-confirm") confirmDeleteClient();
+    else if (action === "item-add-open") openAddItem(button.getAttribute("data-client"));
+    else if (action === "item-remove-open") openRemoveItem(button.getAttribute("data-client"), button.getAttribute("data-item"));
+    else if (action === "item-remove-confirm") confirmRemoveItem();
+    else if (action === "copy-client-link") copyClientLink(button.getAttribute("data-client"));
+    else if (action === "preview-client-view") previewClientView(button.getAttribute("data-client"));
+    else if (action === "backup-download") downloadBackup();
+    else if (action === "backup-restore-confirm") confirmRestoreBackup();
     else if (action === "export-csv") exportCSV();
     else if (action === "download-sample-csv") downloadText("docchase-client-roster-sample.csv", "\uFEFF" + DocChase.sampleRosterCSV(), "text/csv;charset=utf-8");
     else if (action === "csv-confirm") confirmImport();
@@ -1424,7 +1880,12 @@
     else if (action === "print-checklist") printChecklist();
     else if (action === "mark-received") markReceived(button.getAttribute("data-client"), button.getAttribute("data-item"));
     else if (action === "mark-outstanding") markOutstanding(button.getAttribute("data-client"), button.getAttribute("data-item"));
-    else if (action === "modal-cancel") closeModal();
+    else if (action === "modal-cancel") {
+      ui.pendingBackup = null;
+      ui.pendingDeleteId = "";
+      ui.pendingRemoveItem = null;
+      closeModal();
+    }
     else if (action === "modal-confirm") resetDemo();
     else if (action === "remove-file") removeFile(button.getAttribute("data-client"), button.getAttribute("data-item"));
     else if (action === "clear-flag") clearFlag(button.getAttribute("data-client"), button.getAttribute("data-item"));
@@ -1469,6 +1930,12 @@
     } else if (target.id === "csv-file") {
       var csvFile = target.files && target.files[0];
       if (csvFile) ingestCSVFile(csvFile);
+    } else if (target.id === "backup-file") {
+      var backupFile = target.files && target.files[0];
+      if (backupFile) ingestBackupFile(backupFile);
+      target.value = "";
+    } else if (target.getAttribute("data-action") === "toggle-client-link") {
+      setIncludeClientLink(target.checked);
     } else if (target.name === "roster") {
       syncSetupNote();
     } else if (target.id === "portal-file") {
@@ -1498,9 +1965,11 @@
 
   document.addEventListener("submit", function (event) {
     var id = event.target.id;
-    if (id === "cadence-form" || id === "settings-form" || id === "portal-form" || id === "setup-form") event.preventDefault();
+    if (id === "cadence-form" || id === "settings-form" || id === "portal-form" || id === "setup-form" || id === "client-form" || id === "item-form") event.preventDefault();
     if (id === "settings-form") saveSettings();
     if (id === "setup-form") saveSetup(event.target);
+    if (id === "client-form") saveClientForm(event.target);
+    if (id === "item-form") saveItemForm(event.target);
     if (id === "portal-form") {
       var typed = document.getElementById("portal-name");
       if (typed) ui.portalName = typed.value;
