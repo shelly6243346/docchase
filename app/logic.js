@@ -102,6 +102,26 @@
       label: "Expense summary",
       strong: [/expense[\s_-]*summary/i, /business[\s_-]*expenses/i],
       weak: []
+    },
+    rent: {
+      label: "Rental income records",
+      strong: [/rental[\s_-]*income/i, /rent[\s_-]*roll/i, /schedule[\s_-]*e/i],
+      weak: [/\brent\b/i]
+    },
+    rentexp: {
+      label: "Rental expense records",
+      strong: [/rental[\s_-]*expense/i, /property[\s_-]*expense/i],
+      weak: []
+    },
+    balance: {
+      label: "Balance sheet",
+      strong: [/balance[\s_-]*sheet/i],
+      weak: []
+    },
+    contrib: {
+      label: "Contribution records",
+      strong: [/contribution[\s_-]*record/i, /donor[\s_-]*(list|record)/i],
+      weak: [/contribut/i]
     }
   };
 
@@ -274,22 +294,27 @@
     var subject = lines.length === 1
       ? "Still need 1 document for your " + client.taxYear + " return"
       : "Still need " + lines.length + " documents for your " + client.taxYear + " return";
+    var dueLine = dueDateSentence(client);
     var email = [
       "Hello " + first + ",",
       "",
       firm + " is collecting documents for your " + client.taxYear + " return. This note lists only what is still missing:",
       "",
       bullets,
-      "",
+      ""
+    ];
+    if (dueLine) email.push(dueLine, "");
+    email.push(
       "Upload those files with the checklist link you already have. Reminders stop automatically once every item has arrived.",
       "",
       firm
-    ].join("\n");
+    );
     var compact = lines.map(function (line) {
       return line.replace(" — ", " ");
     }).join("; ");
-    var text = firm + ": Hi " + first + " — still missing for " + client.taxYear + ": " + compact + ". Reminders stop when these arrive.";
-    return { lines: lines, subject: subject, email: email, text: text, suppressed: false };
+    var dueBit = clientDueDate(client) ? " Due " + formatLong(parseISODate(clientDueDate(client))) + "." : "";
+    var text = firm + ": Hi " + first + " — still missing for " + client.taxYear + ": " + compact + "." + dueBit + " Reminders stop when these arrive.";
+    return { lines: lines, subject: subject, email: email.join("\n"), text: text, suppressed: false };
   }
 
   function round2(n) {
@@ -537,56 +562,334 @@
     });
   }
 
-  var ENTITY_LISTS = {
-    "1040": [
-      ["w2", "Form W-2"],
-      ["int", "Form 1099-INT"],
-      ["div", "Form 1099-DIV"],
-      ["m1098", "Form 1098"],
-      ["charity", "Charitable receipts"]
-    ],
-    "schedule-c": [
-      ["nec", "Form 1099-NEC"],
-      ["k1099", "Form 1099-K"],
-      ["pnl", "Profit and loss"],
-      ["bank", "Bank statements"],
-      ["expenses", "Expense summary"]
-    ],
-    "1120-s": [
-      ["w2", "Officer Form W-2"],
-      ["pnl", "Profit and loss"],
-      ["bank", "Bank statements"],
-      ["expenses", "Expense summary"]
-    ],
-    "1065": [
-      ["pnl", "Profit and loss"],
-      ["bank", "Bank statements"],
-      ["k1", "Schedule K-1"],
-      ["expenses", "Expense summary"]
-    ],
-    "1041": [
-      ["int", "Form 1099-INT"],
-      ["div", "Form 1099-DIV"],
-      ["b", "Form 1099-B"],
-      ["k1", "Schedule K-1"]
-    ]
+  var RETURN_TYPES = [
+    {
+      key: "1040",
+      label: "Individual 1040 with W-2s",
+      short: "1040",
+      filing: "1040",
+      month: 4,
+      items: [
+        ["w2", "Form W-2"],
+        ["int", "Form 1099-INT"],
+        ["div", "Form 1099-DIV"],
+        ["m1098", "Form 1098"],
+        ["charity", "Charitable receipts"]
+      ]
+    },
+    {
+      key: "schedule-c",
+      label: "1040 + Schedule C self-employed",
+      short: "1040 + Schedule C",
+      filing: "Schedule C",
+      month: 4,
+      items: [
+        ["w2", "Form W-2"],
+        ["nec", "Form 1099-NEC"],
+        ["k1099", "Form 1099-K"],
+        ["pnl", "Profit and loss"],
+        ["bank", "Bank statements"],
+        ["expenses", "Expense summary"],
+        ["mileage", "Mileage log"]
+      ]
+    },
+    {
+      key: "schedule-e",
+      label: "1040 + Schedule E rental",
+      short: "1040 + Schedule E",
+      filing: "Schedule E",
+      month: 4,
+      items: [
+        ["w2", "Form W-2"],
+        ["rent", "Rental income records"],
+        ["rentexp", "Rental expense records"],
+        ["m1098", "Form 1098"],
+        ["property", "Property tax bill"],
+        ["bank", "Bank statements"]
+      ]
+    },
+    {
+      key: "1120-s",
+      label: "S corporation 1120-S",
+      short: "1120-S",
+      filing: "1120-S",
+      month: 3,
+      items: [
+        ["w2", "Officer Form W-2"],
+        ["pnl", "Profit and loss"],
+        ["balance", "Balance sheet"],
+        ["bank", "Bank statements"],
+        ["expenses", "Expense summary"]
+      ]
+    },
+    {
+      key: "1065",
+      label: "Partnership 1065",
+      short: "1065",
+      filing: "1065",
+      month: 3,
+      items: [
+        ["pnl", "Profit and loss"],
+        ["balance", "Balance sheet"],
+        ["bank", "Bank statements"],
+        ["k1", "Schedule K-1"],
+        ["expenses", "Expense summary"]
+      ]
+    },
+    {
+      key: "1120",
+      label: "C corporation 1120",
+      short: "1120",
+      filing: "1120",
+      month: 4,
+      items: [
+        ["pnl", "Profit and loss"],
+        ["balance", "Balance sheet"],
+        ["bank", "Bank statements"],
+        ["w2", "Officer Form W-2"],
+        ["expenses", "Expense summary"]
+      ]
+    },
+    {
+      key: "990",
+      label: "Nonprofit 990",
+      short: "990",
+      filing: "990",
+      month: 5,
+      items: [
+        ["pnl", "Statement of activities"],
+        ["balance", "Balance sheet"],
+        ["bank", "Bank statements"],
+        ["contrib", "Contribution records"],
+        ["expenses", "Expense summary"]
+      ]
+    },
+    {
+      key: "1041",
+      label: "Fiduciary 1041",
+      short: "1041",
+      filing: "1041",
+      month: 4,
+      hidden: true,
+      items: [
+        ["int", "Form 1099-INT"],
+        ["div", "Form 1099-DIV"],
+        ["b", "Form 1099-B"],
+        ["k1", "Schedule K-1"]
+      ]
+    }
+  ];
+
+  var RETURN_BY_KEY = {};
+  RETURN_TYPES.forEach(function (row) { RETURN_BY_KEY[row.key] = row; });
+
+  var ENTITY_LISTS = {};
+  var ENTITY_TITLES = {};
+  RETURN_TYPES.forEach(function (row) {
+    ENTITY_LISTS[row.key] = row.items;
+    ENTITY_TITLES[row.key] = row.label;
+  });
+
+  var DC_HOLIDAYS = {
+    2027: {
+      "2027-01-01": 1,
+      "2027-01-18": 1,
+      "2027-02-15": 1,
+      "2027-04-16": 1,
+      "2027-05-31": 1,
+      "2027-06-18": 1,
+      "2027-07-05": 1,
+      "2027-09-06": 1,
+      "2027-10-11": 1,
+      "2027-11-11": 1,
+      "2027-11-25": 1,
+      "2027-12-24": 1,
+      "2027-12-31": 1
+    }
   };
 
-  var ENTITY_TITLES = {
-    "1040": "Form 1040",
-    "schedule-c": "Schedule C",
-    "1120-s": "Form 1120-S",
-    "1065": "Form 1065",
-    "1041": "Form 1041"
+  var TY2026_DUE = {
+    "1040": "2027-04-15",
+    "schedule-c": "2027-04-15",
+    "schedule-e": "2027-04-15",
+    "1120-s": "2027-03-15",
+    "1065": "2027-03-15",
+    "1120": "2027-04-15",
+    "990": "2027-05-17",
+    "1041": "2027-04-15"
   };
+
+  function isWeekendOrHoliday(date) {
+    var day = date.getDay();
+    if (day === 0 || day === 6) return true;
+    var iso = formatISODate(date);
+    var year = date.getFullYear();
+    return !!(DC_HOLIDAYS[year] && DC_HOLIDAYS[year][iso]);
+  }
+
+  function nextBusinessDay(date) {
+    var next = startOfDay(date);
+    while (isWeekendOrHoliday(next)) next = addDays(next, 1);
+    return next;
+  }
+
+  function statutoryDueDate(taxYear, month) {
+    var year = Number(taxYear) || 2026;
+    if (year === 2026) {
+      var key = month === 3 ? "1120-s" : month === 5 ? "990" : "1040";
+      return TY2026_DUE[key];
+    }
+    var due = nextBusinessDay(new Date(year + 1, month - 1, 15));
+    return formatISODate(due);
+  }
+
+  function dueDateForType(key, taxYear) {
+    var year = Number(taxYear) || 2026;
+    if (year === 2026 && TY2026_DUE[key]) return TY2026_DUE[key];
+    var row = RETURN_BY_KEY[key] || RETURN_BY_KEY["1040"];
+    return statutoryDueDate(year, row.month);
+  }
+
+  function uniqueKeys(keys) {
+    var seen = {};
+    var out = [];
+    (keys || []).forEach(function (key) {
+      if (!key || seen[key] || !RETURN_BY_KEY[key]) return;
+      seen[key] = true;
+      out.push(key);
+    });
+    return out;
+  }
+
+  function parseReturnTypes(value) {
+    if (Array.isArray(value)) return uniqueKeys(value);
+    var raw = String(value || "").trim();
+    if (!raw) return [];
+    var parts = raw.split(/\s*(?:;|\+|\/|,|\band\b)\s*/i).filter(Boolean);
+    if (!parts.length) parts = [raw];
+    var keys = [];
+    parts.forEach(function (part) {
+      var parsed = normalizeEntity(part);
+      if (parsed.known) keys.push(parsed.key);
+    });
+    if (!keys.length) {
+      var whole = normalizeEntity(raw);
+      if (whole.known) keys.push(whole.key);
+    }
+    return uniqueKeys(keys);
+  }
+
+  function filingFromTypes(keys) {
+    var list = uniqueKeys(keys);
+    if (!list.length) return "1040";
+    var hasSchedule = list.indexOf("schedule-c") !== -1 || list.indexOf("schedule-e") !== -1;
+    return list.filter(function (key) {
+      return !(hasSchedule && key === "1040");
+    }).map(function (key) {
+      return RETURN_BY_KEY[key].short;
+    }).join(" + ");
+  }
+
+  function dueDateForTypes(keys, taxYear) {
+    var list = uniqueKeys(keys);
+    if (!list.length) list = ["1040"];
+    var earliest = "";
+    list.forEach(function (key) {
+      var due = dueDateForType(key, taxYear);
+      if (!earliest || due < earliest) earliest = due;
+    });
+    return earliest;
+  }
+
+  function clientReturnTypes(client) {
+    if (client && Array.isArray(client.returnTypes) && client.returnTypes.length) {
+      return uniqueKeys(client.returnTypes);
+    }
+    var parsed = parseReturnTypes(client && client.filing);
+    return parsed.length ? parsed : ["1040"];
+  }
+
+  function clientDueDate(client, settings) {
+    if (client && client.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(String(client.dueDate))) {
+      return String(client.dueDate).slice(0, 10);
+    }
+    var year = Number(client && client.taxYear) || Number(settings && settings.taxYear) || 2026;
+    return dueDateForTypes(clientReturnTypes(client), year);
+  }
+
+  function dueDateSentence(client) {
+    var due = clientDueDate(client);
+    if (!due) return "";
+    var date = parseISODate(due);
+    if (isNaN(date.getTime())) return "";
+    return "The federal filing due date for this " + (client.taxYear || 2026) + " return is " + formatLong(date) + ".";
+  }
+
+  function completionPct(client) {
+    var total = (client && client.checklist || []).length;
+    if (!total) return 0;
+    return Math.round(receivedCount(client) / total * 100);
+  }
+
+  function hydrateClient(client, settings) {
+    if (!client || typeof client !== "object") return client;
+    var year = Number(client.taxYear) || Number(settings && settings.taxYear) || 2026;
+    client.taxYear = year;
+    var types = clientReturnTypes(client);
+    client.returnTypes = types;
+    if (!client.filing) client.filing = filingFromTypes(types);
+    client.dueDate = dueDateForTypes(types, year);
+    return client;
+  }
+
+  function hydrateWorkspace(state) {
+    if (!state || !Array.isArray(state.clients)) return state;
+    state.clients.forEach(function (client) {
+      hydrateClient(client, state.settings);
+    });
+    return state;
+  }
+
+  function dueSoonRows(clients, today, settings) {
+    var now = today || new Date();
+    return (clients || []).filter(function (client) {
+      return client.stage !== "filed" && outstandingItems(client).length > 0;
+    }).map(function (client) {
+      hydrateClient(client, settings);
+      var due = clientDueDate(client, settings);
+      var days = daysUntil(due, now);
+      return {
+        client: client,
+        dueDate: due,
+        daysLeft: days,
+        receivedPct: completionPct(client),
+        open: outstandingItems(client).length,
+        received: receivedCount(client),
+        total: (client.checklist || []).length
+      };
+    }).sort(function (a, b) {
+      if (a.dueDate !== b.dueDate) return a.dueDate < b.dueDate ? -1 : 1;
+      if (a.receivedPct !== b.receivedPct) return a.receivedPct - b.receivedPct;
+      return String(a.client.name).localeCompare(String(b.client.name));
+    });
+  }
 
   function normalizeEntity(value) {
     var raw = String(value || "").trim();
     var v = raw.toLowerCase();
     if (!v) return { key: "1040", known: false, blank: true };
-    if (/1120/.test(v) || /s[\s-]*corp/.test(v)) return { key: "1120-s", known: true, blank: false };
+    if (/1120[\s-]*s\b/.test(v) || /s[\s-]*corp/.test(v) || /s corporation/.test(v)) {
+      return { key: "1120-s", known: true, blank: false };
+    }
+    if (/\b1120\b/.test(v) || /c[\s-]*corp/.test(v) || /c corporation/.test(v)) {
+      return { key: "1120", known: true, blank: false };
+    }
+    if (/\b990\b/.test(v) || /nonprofit/.test(v) || /non[\s-]*profit/.test(v) || /exempt org/.test(v)) {
+      return { key: "990", known: true, blank: false };
+    }
     if (/1065/.test(v) || /partnership/.test(v)) return { key: "1065", known: true, blank: false };
     if (/1041/.test(v) || /fiduciary/.test(v) || /\btrust\b/.test(v)) return { key: "1041", known: true, blank: false };
+    if (/schedule\s*e/.test(v) || /\brental\b/.test(v)) return { key: "schedule-e", known: true, blank: false };
     if (/schedule\s*c/.test(v) || /sole\s*prop/.test(v) || /disregarded/.test(v) || /self[\s-]*employ/.test(v) || /\bllc\b/.test(v)) {
       return { key: "schedule-c", known: true, blank: false };
     }
@@ -630,8 +933,12 @@
       { re: /bank statement/i, docType: "bank", label: "Bank statements" },
       { re: /mileage/i, docType: "mileage", label: "Mileage log" },
       { re: /child[\s-]*care|day[\s-]*care/i, docType: "care", label: "Childcare statement" },
+      { re: /contribution[\s-]*record|donor/i, docType: "contrib", label: "Contribution records" },
       { re: /charit|donat|contribution/i, docType: "charity", label: "Charitable receipts" },
       { re: /property[\s-]*tax/i, docType: "property", label: "Property tax bill" },
+      { re: /rental[\s-]*expense|property[\s-]*expense/i, docType: "rentexp", label: "Rental expense records" },
+      { re: /rental[\s-]*income|rent[\s-]*roll|schedule[\s-]*e/i, docType: "rent", label: "Rental income records" },
+      { re: /balance[\s-]*sheet/i, docType: "balance", label: "Balance sheet" },
       { re: /expense/i, docType: "expenses", label: "Expense summary" }
     ];
     for (var i = 0; i < rules.length; i += 1) {
@@ -666,9 +973,23 @@
   }
 
   function templateItems(key) {
-    return (ENTITY_LISTS[key] || ENTITY_LISTS["1040"]).map(function (pair) {
-      return blankItem(pair[0], pair[1], "");
+    return templateItemsForTypes([key || "1040"]);
+  }
+
+  function templateItemsForTypes(keys) {
+    var list = uniqueKeys(keys);
+    if (!list.length) list = ["1040"];
+    var seen = {};
+    var items = [];
+    list.forEach(function (key) {
+      (ENTITY_LISTS[key] || ENTITY_LISTS["1040"]).forEach(function (pair) {
+        var stamp = pair[0] + "|" + pair[1];
+        if (seen[stamp]) return;
+        seen[stamp] = true;
+        items.push(blankItem(pair[0], pair[1], ""));
+      });
     });
+    return items;
   }
 
   function headerIndex(headers) {
@@ -686,7 +1007,8 @@
     return {
       name: pick(["client name", "name", "client"]),
       email: pick(["email", "e-mail", "email address"]),
-      entity: pick(["entity type", "entity", "filing", "return type"]),
+      returnType: pick(["return type", "return types", "returns"]),
+      entity: pick(["entity type", "entity", "filing"]),
       preparer: pick(["preparer", "preparer name", "assigned to"]),
       docs: pick(["missing docs", "missing documents", "missing", "documents", "docs"])
     };
@@ -709,7 +1031,7 @@
     var cols = headerIndex(table[0]);
     if (cols.name < 0 || cols.email < 0) {
       return {
-        error: "The header row must include Client Name and Email. Use Client Name, Email, Entity Type, Preparer, and Missing Docs.",
+        error: "The header row must include Client Name and Email. Use Client Name, Email, Return Type or Entity Type, Preparer, and Missing Docs.",
         rows: []
       };
     }
@@ -723,7 +1045,9 @@
       }
       var name = cell(cols.name);
       var email = cell(cols.email);
+      var returnRaw = cols.returnType < 0 ? "" : cell(cols.returnType);
       var entityRaw = cols.entity < 0 ? "" : cell(cols.entity);
+      var typeRaw = returnRaw || entityRaw;
       var preparerRaw = cols.preparer < 0 ? "" : cell(cols.preparer);
       var docsRaw = cols.docs < 0 ? "" : cell(cols.docs);
       var errors = [];
@@ -736,7 +1060,8 @@
       else if (existing[emailKey]) errors.push("This email is already on the client list. This row will be skipped.");
       if (validEmail(email)) seen[emailKey] = true;
 
-      var entity = normalizeEntity(entityRaw);
+      var types = parseReturnTypes(typeRaw);
+      var entity = normalizeEntity(typeRaw);
       var docNames = splitDocs(docsRaw);
       var items = [];
       if (docNames.length) {
@@ -745,11 +1070,13 @@
           items.push(blankItem(mapped.docType, mapped.label, mapped.payer));
         });
         notes.push("Uses the Missing Docs column (" + items.length + (items.length === 1 ? " item)." : " items)."));
+        if (!types.length) types = entity.known ? [entity.key] : ["1040"];
       } else {
-        items = templateItems(entity.key);
-        if (entity.blank) warnings.push("Entity type is blank. A Form 1040 checklist will be used.");
-        else if (!entity.known) warnings.push("\"" + entityRaw + "\" is not a built-in checklist (1040, Schedule C, 1120-S, or 1065). A Form 1040 list will be used.");
-        else notes.push(ENTITY_TITLES[entity.key] + " checklist, " + items.length + " items.");
+        if (!types.length) types = ["1040"];
+        items = templateItemsForTypes(types);
+        if (!typeRaw) warnings.push("Return type is blank. A Form 1040 checklist will be used.");
+        else if (!parseReturnTypes(typeRaw).length) warnings.push("\"" + typeRaw + "\" is not a built-in return type. A Form 1040 list will be used.");
+        else notes.push(filingFromTypes(types) + " checklist, " + items.length + " items.");
       }
       var preparer = preparerRaw;
       if (!preparer) {
@@ -762,8 +1089,10 @@
         line: r + 1,
         name: name,
         email: email,
-        filing: entityRaw || "1040",
-        entityKey: entity.key,
+        filing: typeRaw ? filingFromTypes(types) : "1040",
+        entityKey: types[0] || "1040",
+        returnTypes: types.length ? types : ["1040"],
+        dueDate: dueDateForTypes(types.length ? types : ["1040"], options.taxYear || 2026),
         preparer: preparer,
         items: items,
         errors: errors,
@@ -805,6 +1134,8 @@
       name: row.name,
       entityName: "",
       filing: row.filing || "1040",
+      returnTypes: row.returnTypes && row.returnTypes.length ? row.returnTypes.slice() : parseReturnTypes(row.filing),
+      dueDate: row.dueDate || dueDateForTypes(row.returnTypes || parseReturnTypes(row.filing), Number(settings && settings.taxYear) || 2026),
       email: row.email,
       phone: "",
       preparer: row.preparer || "Unassigned",
@@ -813,7 +1144,7 @@
       requestedAt: formatISODate(today),
       profile: fromDocs
         ? "Imported from a client roster. The checklist is the Missing Docs list."
-        : "Imported from a client roster. The checklist was generated from the entity type.",
+        : "Imported from a client roster. The checklist was generated from the return type.",
       checklist: items,
       sentReminders: [],
       activity: [{
@@ -826,21 +1157,25 @@
 
   function sampleRosterCSV() {
     return [
-      "Client Name,Email,Entity Type,Preparer,Missing Docs",
-      "\"Chen, Maya\",maya.chen@example.com,1040,Alicia Romero,\"W-2; 1099-INT; Charitable receipts\"",
-      "Jordan Hale,jordan.hale@example.com,Schedule C,Ben Cho,",
-      "\"Northwind Studio LLC\",sam.okonkwo@example.com,1120-S,Ben Cho,\"Officer W-2; Profit and loss; Schedule K-1\"",
-      "\"Cedar Wharf LP\",books@cedarwharf.example,1065,\"Ivers, Naomi\",",
+      "Client Name,Email,Return Type,Entity Type,Preparer,Missing Docs",
+      "\"Chen, Maya\",maya.chen@example.com,1040,1040,Alicia Romero,\"W-2; 1099-INT; Charitable receipts\"",
+      "Jordan Hale,jordan.hale@example.com,1040 + Schedule C,Schedule C,Ben Cho,",
+      "\"Northwind Studio LLC\",sam.okonkwo@example.com,1120-S,1120-S,Ben Cho,\"Officer W-2; Profit and loss; Schedule K-1\"",
+      "\"Cedar Wharf LP\",books@cedarwharf.example,1065,1065,\"Ivers, Naomi\",",
+      "\"Harbor Light Homes\",rentals@harborlight.example,1040 + Schedule E,Schedule E,Alicia Romero,",
+      "\"Oak Street Books Inc\",books@oakstreet.example,1120,1120,Ben Cho,",
+      "\"Redwood Food Bank\",office@redwoodfood.example,990,990,Naomi Ivers,",
       ""
     ].join("\r\n");
   }
 
   function exportRosterRows(clients) {
     var rows = [[
-      "Client Name", "Email", "Entity Type", "Preparer", "Stage",
+      "Client Name", "Email", "Return Type", "Entity Type", "Preparer", "Due Date", "Stage",
       "Received", "Total", "Completion", "Missing Documents"
     ]];
     (clients || []).forEach(function (client) {
+      hydrateClient(client);
       var got = receivedCount(client);
       var total = (client.checklist || []).length;
       var pct = total ? Math.round(got / total * 100) + "%" : "0%";
@@ -850,8 +1185,10 @@
       rows.push([
         client.name || "",
         client.email || "",
+        filingFromTypes(client.returnTypes),
         client.filing || "",
         client.preparer || "",
+        client.dueDate || "",
         stageLabel(client.stage),
         String(got),
         String(total),
@@ -885,6 +1222,8 @@
       return { ready: false, lines: [], subject: subject, body: "" };
     }
     var bullets = lines.map(function (line) { return "• " + line; }).join("\n");
+    var due = String(options.dueDate || clientDueDate(client) || "").slice(0, 10);
+    var dueDate = parseISODate(due);
     var parts = [
       "Hello " + first + ",",
       "",
@@ -894,6 +1233,10 @@
       "",
       "This note lists only what is still missing. Once each item is in, you will not be asked for it again."
     ];
+    if (!isNaN(dueDate.getTime())) {
+      parts.push("");
+      parts.push("The federal filing due date for this return is " + formatLong(dueDate) + ".");
+    }
     var link = String(options.checklistUrl || "").trim();
     if (options.includeLink && link) {
       parts.push("");
@@ -906,24 +1249,24 @@
     return { ready: true, lines: lines, subject: subject, body: parts.join("\n") };
   }
 
-  var ADD_ENTITY_CHOICES = [
-    { value: "1040", label: "1040", filing: "1040", key: "1040" },
-    { value: "Schedule C", label: "Schedule C", filing: "Schedule C", key: "schedule-c" },
-    { value: "1120-S", label: "1120-S", filing: "1120-S", key: "1120-s" },
-    { value: "1065", label: "1065", filing: "1065", key: "1065" }
-  ];
-
   function addEntityChoices() {
-    return ADD_ENTITY_CHOICES.slice();
+    return RETURN_TYPES.filter(function (row) { return !row.hidden; }).map(function (row) {
+      return { value: row.key, label: row.label, filing: row.filing, key: row.key };
+    });
   }
 
   function filingForEntityChoice(value) {
+    var types = parseReturnTypes(value);
+    if (types.length) return filingFromTypes(types);
     var raw = String(value || "").trim();
-    for (var i = 0; i < ADD_ENTITY_CHOICES.length; i += 1) {
-      if (ADD_ENTITY_CHOICES[i].value === raw) return ADD_ENTITY_CHOICES[i].filing;
-    }
-    var entity = normalizeEntity(raw);
-    return ENTITY_TITLES[entity.key] ? raw || ENTITY_TITLES[entity.key] : raw || "1040";
+    return raw || "1040";
+  }
+
+  function typesFromInput(input) {
+    input = input || {};
+    if (Array.isArray(input.returnTypes) && input.returnTypes.length) return uniqueKeys(input.returnTypes);
+    var parsed = parseReturnTypes(input.returnTypes || input.entityType || input.filing);
+    return parsed.length ? parsed : ["1040"];
   }
 
   function itemsFromCustomDocs(text) {
@@ -973,13 +1316,16 @@
     if (!validEmail(email)) errors.email = "Enter a valid email address.";
     else if (emailTaken(email, clients, exceptId)) errors.email = "That email is already on the client list.";
     if (!preparer) errors.preparer = "Choose or enter a preparer.";
+    var types = typesFromInput(input);
+    if (!types.length) errors.returnTypes = "Choose at least one return type.";
     return {
-      ok: !errors.name && !errors.email && !errors.preparer,
+      ok: !errors.name && !errors.email && !errors.preparer && !errors.returnTypes,
       errors: errors,
       name: name,
       email: email,
       preparer: preparer,
-      entityType: String(input.entityType || input.filing || "1040").trim() || "1040",
+      entityType: String(input.entityType || input.filing || filingFromTypes(types)).trim() || "1040",
+      returnTypes: types,
       customDocs: String(input.customDocs || "").trim()
     };
   }
@@ -989,25 +1335,28 @@
     if (!checked.ok) return { ok: false, errors: checked.errors, client: null };
     var today = now || new Date();
     var id = uniqueClientId(checked.name, existing);
-    var entity = normalizeEntity(checked.entityType);
+    var types = checked.returnTypes && checked.returnTypes.length ? checked.returnTypes : ["1040"];
     var customItems = itemsFromCustomDocs(checked.customDocs);
     var fromCustom = customItems.length > 0;
-    var items = assignItemIds(id, fromCustom ? customItems : templateItems(entity.key));
-    var filing = filingForEntityChoice(checked.entityType);
+    var items = assignItemIds(id, fromCustom ? customItems : templateItemsForTypes(types));
+    var filing = filingFromTypes(types);
+    var taxYear = Number(settings && settings.taxYear) || 2026;
     var client = {
       id: id,
       name: checked.name,
       entityName: "",
       filing: filing,
+      returnTypes: types.slice(),
+      dueDate: dueDateForTypes(types, taxYear),
       email: checked.email,
       phone: "",
       preparer: checked.preparer,
       stage: "requested",
-      taxYear: Number(settings && settings.taxYear) || 2026,
+      taxYear: taxYear,
       requestedAt: formatISODate(today),
       profile: fromCustom
         ? "Added in this browser. The checklist is the custom starting list."
-        : "Added in this browser. The checklist was generated from the entity type.",
+        : "Added in this browser. The checklist was generated from the return type.",
       checklist: items,
       sentReminders: [],
       activity: [{
@@ -1026,12 +1375,15 @@
     var changes = [];
     if (client.name !== checked.name) changes.push("name");
     if (client.email !== checked.email) changes.push("email");
-    var filing = filingForEntityChoice(checked.entityType);
-    if (client.filing !== filing) changes.push("entity type");
+    var types = checked.returnTypes && checked.returnTypes.length ? checked.returnTypes : clientReturnTypes(client);
+    var filing = filingFromTypes(types);
+    if (client.filing !== filing) changes.push("return type");
     if (client.preparer !== checked.preparer) changes.push("preparer");
     client.name = checked.name;
     client.email = checked.email;
     client.filing = filing;
+    client.returnTypes = types.slice();
+    client.dueDate = dueDateForTypes(types, client.taxYear);
     client.preparer = checked.preparer;
     return { ok: true, errors: {}, changes: changes };
   }
@@ -1120,7 +1472,7 @@
       f: String(settings.firmName || "").trim() || "Your firm",
       n: greetingName(client.name),
       y: Number(client.taxYear) || Number(settings.taxYear) || 2026,
-      d: String(settings.taxDeadline || "").slice(0, 10),
+      d: String(clientDueDate(client, settings) || settings.taxDeadline || "").slice(0, 10),
       o: outstanding,
       r: received
     };
@@ -1297,6 +1649,18 @@
     toCSV: toCSV,
     parseCSV: parseCSV,
     normalizeEntity: normalizeEntity,
+    parseReturnTypes: parseReturnTypes,
+    returnTypeChoices: addEntityChoices,
+    filingFromTypes: filingFromTypes,
+    dueDateForTypes: dueDateForTypes,
+    dueDateForType: dueDateForType,
+    clientReturnTypes: clientReturnTypes,
+    clientDueDate: clientDueDate,
+    completionPct: completionPct,
+    hydrateClient: hydrateClient,
+    hydrateWorkspace: hydrateWorkspace,
+    dueSoonRows: dueSoonRows,
+    templateItemsForTypes: templateItemsForTypes,
     mapDocName: mapDocName,
     interpretRoster: interpretRoster,
     rosterClient: rosterClient,
@@ -1306,6 +1670,7 @@
     handoffMessage: handoffMessage,
     greetingName: greetingName,
     addEntityChoices: addEntityChoices,
+    TY2026_DUE: TY2026_DUE,
     itemsFromCustomDocs: itemsFromCustomDocs,
     validateClientFields: validateClientFields,
     createClient: createClient,

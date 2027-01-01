@@ -13,6 +13,7 @@
     stage: "all",
     preparer: "all",
     openOnly: false,
+    sort: "name",
     reminderId: "",
     portalId: "",
     portalName: "",
@@ -70,6 +71,7 @@
     settings.preparers = settings.preparers.map(function (name) {
       return String(name || "").trim();
     }).filter(Boolean);
+    DocChase.hydrateWorkspace(parsed);
     return parsed;
   }
 
@@ -77,11 +79,12 @@
     var seed = cloneSeed();
     if (!canStore()) {
       persistent = false;
-      return seed;
+      return DocChase.hydrateWorkspace(seed);
     }
     try {
       var raw = localStorage.getItem(KEY);
       if (!raw) {
+        DocChase.hydrateWorkspace(seed);
         localStorage.setItem(KEY, JSON.stringify(seed));
         return seed;
       }
@@ -93,6 +96,7 @@
       if (!parsed.clients.length && parsed.settings.mode !== "firm") throw new Error("empty sample");
       return parsed;
     } catch (err) {
+      DocChase.hydrateWorkspace(seed);
       try { localStorage.setItem(KEY, JSON.stringify(seed)); } catch (ignore) {}
       return seed;
     }
@@ -126,7 +130,7 @@
     var raw = String(location.hash || "").replace(/^#\/?/, "");
     var parts = raw.split("/").filter(Boolean);
     var name = parts[0] || "dashboard";
-    var known = { dashboard: 1, clients: 1, pipeline: 1, reminders: 1, portal: 1, settings: 1 };
+    var known = { dashboard: 1, clients: 1, duesoon: 1, pipeline: 1, reminders: 1, portal: 1, settings: 1 };
     if (!known[name]) name = "dashboard";
     return { name: name, id: parts[1] || "" };
   }
@@ -158,6 +162,24 @@
     (state.settings.preparers || []).forEach(add);
     state.clients.forEach(function (client) { add(client.preparer); });
     return list;
+  }
+
+  function nextOpenDue() {
+    var rows = DocChase.dueSoonRows(state.clients, new Date(), state.settings);
+    return rows.length ? rows[0] : null;
+  }
+
+  function dueLabel(client) {
+    var due = DocChase.clientDueDate(client, state.settings);
+    var date = DocChase.parseISODate(due);
+    if (isNaN(date.getTime())) return "Due date not set";
+    var days = DocChase.daysUntil(due, new Date());
+    var when = DocChase.formatLong(date);
+    if (days == null) return when;
+    if (days > 1) return when + " · " + days + " days left";
+    if (days === 1) return when + " · 1 day left";
+    if (days === 0) return when + " · due today";
+    return when + " · " + Math.abs(days) + " days past due";
   }
 
   function metrics(today) {
@@ -193,7 +215,7 @@
 
   function filteredClients() {
     var q = ui.q.trim().toLowerCase();
-    return state.clients.filter(function (client) {
+    var rows = state.clients.filter(function (client) {
       if (ui.stage !== "all" && client.stage !== ui.stage) return false;
       if (ui.preparer !== "all" && client.preparer !== ui.preparer) return false;
       if (ui.openOnly && DocChase.outstandingItems(client).length === 0) return false;
@@ -207,6 +229,15 @@
       });
       return hay.indexOf(q) !== -1;
     });
+    if (ui.sort === "due") {
+      rows.sort(function (a, b) {
+        var dueA = DocChase.clientDueDate(a, state.settings);
+        var dueB = DocChase.clientDueDate(b, state.settings);
+        if (dueA !== dueB) return dueA < dueB ? -1 : 1;
+        return DocChase.completionPct(a) - DocChase.completionPct(b);
+      });
+    }
+    return rows;
   }
 
   function itemStatus(item) {
@@ -227,7 +258,8 @@
       r: "1099-R", k1099: "1099-K", ssa: "SSA-1099", k1: "K-1", e1098: "1098-E",
       m1098: "1098", property: "Property_Tax", charity: "Charitable", care: "Childcare",
       pnl: "Profit_and_Loss", bank: "Bank_Statements", mileage: "Mileage_Log",
-      expenses: "Expense_Summary"
+      expenses: "Expense_Summary", rent: "Rental_Income", rentexp: "Rental_Expenses",
+      balance: "Balance_Sheet", contrib: "Contribution_Records"
     };
     return payer + "_" + (tags[item.docType] || "Document") + "_" + year + ".pdf";
   }
@@ -257,13 +289,14 @@
     var firm = state.settings.firmName || "Your firm";
     document.getElementById("firm-chip").textContent = firm;
     document.getElementById("side-firm").textContent = firm;
-    var days = DocChase.daysUntil(state.settings.taxDeadline, new Date());
+    var next = nextOpenDue();
+    var days = next ? next.daysLeft : DocChase.daysUntil(state.settings.taxDeadline, new Date());
     var chip = document.getElementById("deadline-chip");
     if (days == null) chip.textContent = "No deadline set";
-    else if (days > 1) chip.textContent = days + " days to deadline";
-    else if (days === 1) chip.textContent = "1 day to deadline";
-    else if (days === 0) chip.textContent = "Deadline is today";
-    else chip.textContent = Math.abs(days) + " days past deadline";
+    else if (days > 1) chip.textContent = days + " days to next due date";
+    else if (days === 1) chip.textContent = "1 day to next due date";
+    else if (days === 0) chip.textContent = "A return is due today";
+    else chip.textContent = Math.abs(days) + " days past a due date";
     document.getElementById("storage-note").hidden = persistent;
     var banner = document.getElementById("sample-banner");
     if (banner) banner.hidden = state.settings.mode === "firm";
@@ -285,6 +318,7 @@
     var titles = {
       dashboard: "Dashboard",
       clients: "Clients",
+      duesoon: "Due soon",
       pipeline: "Pipeline",
       reminders: "Reminders",
       portal: "Upload portal",
@@ -309,6 +343,7 @@
     var html = "";
     if (current.name === "dashboard") html = dashboardHtml();
     else if (current.name === "clients") html = current.id ? detailHtml(current.id) : clientsHtml();
+    else if (current.name === "duesoon") html = dueSoonHtml();
     else if (current.name === "pipeline") html = pipelineHtml();
     else if (current.name === "reminders") html = remindersHtml();
     else if (current.name === "portal") html = portalHtml();
@@ -322,20 +357,14 @@
 
   function dashboardHtml() {
     var stats = metrics(new Date());
-    var daysValue = stats.days == null ? "—" : String(Math.abs(stats.days));
-    var daysLabel = stats.days != null && stats.days < 0 ? "Days past deadline" : "Days to deadline";
-    var deadline = DocChase.parseISODate(state.settings.taxDeadline);
-    var deadlineText = isNaN(deadline.getTime()) ? "Set a deadline in Settings." : DocChase.formatLong(deadline);
-    var daysHint = stats.days == null ? "Set a deadline in Settings."
-      : stats.days < 0 ? "Deadline was " + deadlineText
-      : stats.days === 0 ? "Deadline is today"
-      : deadlineText;
+    var next = nextOpenDue();
+    var daysValue = next && next.daysLeft != null ? String(Math.abs(next.daysLeft)) : (stats.days == null ? "—" : String(Math.abs(stats.days)));
+    var daysLabel = next && next.daysLeft != null && next.daysLeft < 0 ? "Days past due" : "Days to next due date";
+    var daysHint = !next
+      ? "No open checklists. Individual 1040 returns for 2026 are due April 15, 2027."
+      : next.client.name + " · " + DocChase.formatLong(DocChase.parseISODate(next.dueDate));
 
-    var attention = state.clients.filter(function (client) {
-      return DocChase.outstandingItems(client).length > 0;
-    }).slice().sort(function (a, b) {
-      return DocChase.outstandingItems(b).length - DocChase.outstandingItems(a).length;
-    }).slice(0, 6);
+    var dueSoon = DocChase.dueSoonRows(state.clients, new Date(), state.settings).slice(0, 6);
 
     var upcoming = [];
     state.clients.forEach(function (client) {
@@ -354,13 +383,13 @@
 
     var attentionHtml = !state.clients.length
       ? "<li class=\"empty\">No clients yet. Add a client or import a CSV from Clients, or set up your firm.</li>"
-      : attention.length ? attention.map(function (client) {
-      var open = DocChase.outstandingItems(client);
-      var wrong = open.filter(function (item) { return item.wrongYear; }).length;
+      : dueSoon.length ? dueSoon.map(function (row) {
+      var client = row.client;
+      var wrong = DocChase.outstandingItems(client).filter(function (item) { return item.wrongYear; }).length;
       return "<li><a href=\"#/clients/" + esc(client.id) + "\"><strong>" + esc(client.name) + "</strong><span>" +
-        esc(DocChase.clientMeta(client)) + "</span></a><div class=\"row-end\">" +
+        esc(DocChase.clientMeta(client)) + " · " + esc(dueLabel(client)) + "</span></a><div class=\"row-end\">" +
         (wrong ? "<span class=\"pill status-wrong\">Wrong year</span>" : "") +
-        "<span class=\"quiet\">" + open.length + " open</span></div></li>";
+        "<span class=\"quiet\">" + row.receivedPct + "% in · " + row.open + " open</span></div></li>";
     }).join("") : "<li class=\"empty\">Every checklist is complete.</li>";
 
     var upcomingHtml = !state.clients.length
@@ -393,7 +422,7 @@
         kpi(daysLabel, daysValue, "days", daysHint) +
       "</section>" +
       "<section class=\"split\">" +
-        "<article class=\"panel\"><header class=\"panel-head\"><h2>Needs a look</h2><a href=\"#/clients\">All clients</a></header><ul class=\"stack\">" + attentionHtml + "</ul></article>" +
+        "<article class=\"panel\"><header class=\"panel-head\"><h2>Due soon</h2><a href=\"#/duesoon\">Who to chase first</a></header><ul class=\"stack\">" + attentionHtml + "</ul></article>" +
         "<article class=\"panel\"><header class=\"panel-head\"><h2>Next reminders</h2><a href=\"#/reminders\">Cadence</a></header><ul class=\"stack\">" + upcomingHtml + "</ul></article>" +
       "</section>" +
       "<section class=\"panel\"><header class=\"panel-head\"><h2>Pipeline</h2><a href=\"#/pipeline\">Open the board</a></header>" +
@@ -414,6 +443,8 @@
     var prepFilter = "<option value=\"all\">All preparers</option>" + preparers().map(function (name) {
       return "<option value=\"" + esc(name) + "\"" + (ui.preparer === name ? " selected" : "") + ">" + esc(name) + "</option>";
     }).join("");
+    var sortFilter = "<option value=\"name\"" + (ui.sort === "name" ? " selected" : "") + ">Name</option>" +
+      "<option value=\"due\"" + (ui.sort === "due" ? " selected" : "") + ">Due soon</option>";
     var toolbar = "" +
       "<div class=\"toolbar\">" +
         "<label class=\"search\"><span class=\"sr-only\">Search clients</span>" +
@@ -421,6 +452,7 @@
         "</label>" +
         "<label>Stage<span class=\"sr-only\"> filter</span><select id=\"filter-stage\">" + stageFilter + "</select></label>" +
         "<label>Preparer<span class=\"sr-only\"> filter</span><select id=\"filter-preparer\">" + prepFilter + "</select></label>" +
+        "<label>Sort<span class=\"sr-only\"> clients</span><select id=\"filter-sort\">" + sortFilter + "</select></label>" +
         "<label class=\"checkline\"><input id=\"filter-open\" type=\"checkbox\"" + (ui.openOnly ? " checked" : "") + "> Outstanding only</label>" +
         "<div class=\"toolbar-actions\">" +
           "<button type=\"button\" class=\"btn btn-primary\" data-action=\"client-add-open\">Add client</button>" +
@@ -443,13 +475,13 @@
     }
     return toolbar +
       "<div class=\"table-wrap\"><table class=\"clients\"><thead><tr>" +
-        "<th>Client</th><th>Preparer</th><th>Stage</th><th>Documents</th><th>Next reminder</th>" +
+        "<th>Client</th><th>Preparer</th><th>Due date</th><th>Stage</th><th>Documents</th><th>Next reminder</th>" +
       "</tr></thead><tbody id=\"client-rows\">" + clientRowsHtml(rows) + "</tbody></table></div>";
   }
 
   function clientRowsHtml(rows) {
     if (!rows.length) {
-      return "<tr><td colspan=\"5\" class=\"empty\">No clients match that filter.</td></tr>";
+      return "<tr><td colspan=\"6\" class=\"empty\">No clients match that filter.</td></tr>";
     }
     return rows.map(function (client) {
       var got = DocChase.receivedCount(client);
@@ -460,10 +492,41 @@
         "<td><a class=\"client-link\" href=\"#/clients/" + esc(client.id) + "\">" + esc(client.name) + "</a>" +
           "<span class=\"sub\">" + esc(DocChase.clientMeta(client)) + "</span></td>" +
         "<td data-label=\"Preparer\">" + esc(client.preparer) + "</td>" +
+        "<td data-label=\"Due date\">" + esc(dueLabel(client)) + "</td>" +
         "<td data-label=\"Stage\">" + pill(client.stage) + (wrong ? " <span class=\"pill status-wrong\">Wrong year</span>" : "") + "</td>" +
-        "<td data-label=\"Documents\"><span class=\"doc-count\">" + got + " / " + total + "</span><span class=\"mini-bar\" aria-hidden=\"true\"><i style=\"width:" + width + "%\"></i></span></td>" +
+        "<td data-label=\"Documents\"><span class=\"doc-count\">" + got + " / " + total + " · " + width + "%</span><span class=\"mini-bar\" aria-hidden=\"true\"><i style=\"width:" + width + "%\"></i></span></td>" +
         "<td data-label=\"Next reminder\">" + esc(nextReminderLabel(client)) + "</td></tr>";
     }).join("");
+  }
+
+  function dueSoonHtml() {
+    var rows = DocChase.dueSoonRows(state.clients, new Date(), state.settings);
+    if (!state.clients.length) {
+      return "<section class=\"panel empty-block\"><h2>No clients yet</h2><p>Add a client or import a CSV, then come back to see who is due first.</p><a class=\"btn btn-primary\" href=\"#/clients\">Go to clients</a></section>";
+    }
+    if (!rows.length) {
+      return "<section class=\"panel empty-block\"><h2>Nothing to chase</h2><p>Every open checklist is complete, or the remaining returns are already filed.</p><a class=\"btn btn-primary\" href=\"#/clients\">All clients</a></section>";
+    }
+    var body = rows.map(function (row) {
+      var client = row.client;
+      var daysText = row.daysLeft == null ? "—"
+        : row.daysLeft > 1 ? row.daysLeft + " days left"
+        : row.daysLeft === 1 ? "1 day left"
+        : row.daysLeft === 0 ? "Due today"
+        : Math.abs(row.daysLeft) + " days past due";
+      var urgency = row.daysLeft != null && row.daysLeft <= 21 ? " due-hot" : "";
+      return "<tr data-href=\"#/clients/" + esc(client.id) + "\">" +
+        "<td><a class=\"client-link\" href=\"#/clients/" + esc(client.id) + "\">" + esc(client.name) + "</a>" +
+          "<span class=\"sub\">" + esc(DocChase.clientMeta(client)) + "</span></td>" +
+        "<td data-label=\"Due date\">" + esc(DocChase.formatLong(DocChase.parseISODate(row.dueDate))) + "</td>" +
+        "<td data-label=\"Days left\"><span class=\"due-days" + urgency + "\">" + esc(daysText) + "</span></td>" +
+        "<td data-label=\"Received\">" + row.received + " / " + row.total + " · " + row.receivedPct + "%</td>" +
+        "<td data-label=\"Preparer\">" + esc(client.preparer) + "</td></tr>";
+    }).join("");
+    return "<p class=\"board-help\">Open checklists, soonest federal due date first. When two returns share a date, the lower received percentage comes first. Dates are the original 2026 calendar-year due dates, moved only when the IRS weekend or holiday rule applies.</p>" +
+      "<div class=\"table-wrap\"><table class=\"clients\"><thead><tr>" +
+        "<th>Client</th><th>Due date</th><th>Days left</th><th>Documents received</th><th>Preparer</th>" +
+      "</tr></thead><tbody>" + body + "</tbody></table></div>";
   }
 
   function detailHtml(id) {
@@ -529,6 +592,7 @@
       "<header class=\"detail-head\">" +
         "<div><p class=\"kicker\">" + esc(client.taxYear) + " checklist</p><p class=\"lede\">" + esc(DocChase.clientMeta(client)) + "</p>" +
           "<p class=\"contact\">" + esc(client.phone ? client.email + " · " + client.phone : client.email) + "</p>" +
+          "<p class=\"contact\">" + esc(dueLabel(client)) + "</p>" +
           "<div class=\"form-row detail-actions\">" +
             "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"client-edit-open\" data-client=\"" + esc(client.id) + "\">Edit client</button>" +
             "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"client-delete-open\" data-client=\"" + esc(client.id) + "\">Delete client</button>" +
@@ -579,7 +643,8 @@
   function currentHandoff(client) {
     return DocChase.handoffMessage(client, state.settings.firmName, {
       includeLink: includeLinkChecked(),
-      checklistUrl: clientViewHref(client)
+      checklistUrl: clientViewHref(client),
+      dueDate: DocChase.clientDueDate(client, state.settings)
     });
   }
 
@@ -604,13 +669,13 @@
     var list = lines.length
       ? "<ol>" + lines.map(function (line) { return "<li>" + esc(line) + "</li>"; }).join("") + "</ol>"
       : "<p>Nothing is missing. Every expected document for this " + esc(client.taxYear) + " checklist is in.</p>";
-    var deadline = DocChase.parseISODate(state.settings.taxDeadline);
-    var deadlineText = isNaN(deadline.getTime()) ? "Deadline not set" : DocChase.formatLong(deadline);
+    var deadline = DocChase.parseISODate(DocChase.clientDueDate(client, state.settings));
+    var deadlineText = isNaN(deadline.getTime()) ? "Due date not set" : DocChase.formatLong(deadline);
     return "<article class=\"print-sheet\">" +
       "<p class=\"print-kicker\">Missing-document checklist</p>" +
       "<h1>" + esc(state.settings.firmName || "Your firm") + "</h1>" +
       "<h2>" + esc(client.name) + "</h2>" +
-      "<p class=\"print-meta\">Tax year " + esc(client.taxYear) + " · Filing deadline " + esc(deadlineText) + "</p>" +
+      "<p class=\"print-meta\">Tax year " + esc(client.taxYear) + " · Federal due date " + esc(deadlineText) + "</p>" +
       "<p class=\"print-meta\">" + esc(DocChase.clientMeta(client)) + " · " + esc(client.preparer || "Unassigned") + "</p>" +
       "<p class=\"print-meta\">" + esc(client.email || "No email on file") + "</p>" +
       "<h2>Still missing</h2>" +
@@ -634,6 +699,7 @@
             "<a href=\"#/clients/" + esc(client.id) + "\">" + esc(client.name) + "</a></div>" +
           "<p class=\"sub\">" + esc(DocChase.clientMeta(client)) + "</p>" +
           "<p class=\"doc-line\">" + got + " / " + total + " documents" + (open ? " · " + open + " open" : "") + "</p>" +
+          "<p class=\"sub\">" + esc(dueLabel(client)) + "</p>" +
           "<span class=\"mini-bar\" aria-hidden=\"true\"><i style=\"width:" + width + "%\"></i></span>" +
           (wrong ? "<p class=\"pill status-wrong\">Wrong-year file</p>" : "") +
           "<p class=\"sub\">" + esc(client.preparer) + "</p>" +
@@ -830,7 +896,7 @@
         "<p class=\"form-error\" id=\"year-error\" role=\"alert\"></p>" +
         "<p class=\"form-error\" id=\"deadline-error\" role=\"alert\"></p>" +
         "<label>Preparer names<textarea id=\"firm-preparers\" rows=\"4\" placeholder=\"One name per line\">" + esc(preparerText) + "</textarea></label>" +
-        "<p class=\"quiet\">The deadline drives the days-to-deadline figure on the dashboard. New CSV imports use this tax year. Reminder cadence lives on the Reminders page.</p>" +
+        "<p class=\"quiet\">Each client also gets a federal due date from the return type. For tax year 2026 those dates are March 15, 2027 for Forms 1120-S and 1065, April 15, 2027 for Forms 1040, 1120, and 1041, and May 17, 2027 for Form 990. The firm date above is the fallback shown when a client has no return type yet. New CSV imports use this tax year. Reminder cadence lives on the Reminders page.</p>" +
         "<button type=\"submit\" class=\"btn btn-primary\">Save settings</button>" +
         "<p class=\"quiet\" id=\"settings-saved\">Stored in local storage on this browser.</p>" +
       "</form>" +
@@ -1106,18 +1172,40 @@
     if (ui.lastFocus && ui.lastFocus.focus) ui.lastFocus.focus();
   }
 
-  function entityOptionsHtml(selected) {
-    var choices = DocChase.addEntityChoices();
-    var known = {};
-    var html = choices.map(function (choice) {
-      known[choice.value] = true;
-      var on = selected === choice.value || selected === choice.filing ? " selected" : "";
-      return "<option value=\"" + esc(choice.value) + "\"" + on + ">" + esc(choice.label) + "</option>";
+  function selectedReturnTypes(client) {
+    if (client) return DocChase.clientReturnTypes(client);
+    return ["1040"];
+  }
+
+  function returnTypeChecksHtml(selected) {
+    var chosen = {};
+    (selected || []).forEach(function (key) { chosen[key] = true; });
+    return DocChase.addEntityChoices().map(function (choice) {
+      var on = chosen[choice.key] ? " checked" : "";
+      return "<label class=\"checkline\"><input type=\"checkbox\" name=\"return-type\" value=\"" + esc(choice.key) + "\"" + on + "> " +
+        esc(choice.label) + "</label>";
     }).join("");
-    if (selected && !known[selected]) {
-      html = "<option value=\"" + esc(selected) + "\" selected>" + esc(selected) + "</option>" + html;
+  }
+
+  function readReturnTypes() {
+    var keys = [];
+    document.querySelectorAll("#client-form input[name='return-type']").forEach(function (box) {
+      if (box.checked) keys.push(box.value);
+    });
+    return keys;
+  }
+
+  function paintDuePreview() {
+    var slot = document.getElementById("due-preview");
+    if (!slot) return;
+    var types = readReturnTypes();
+    if (!types.length) {
+      slot.textContent = "Choose at least one return type.";
+      return;
     }
-    return html;
+    var due = DocChase.dueDateForTypes(types, state.settings.taxYear || 2026);
+    slot.textContent = "Federal due date for tax year " + (state.settings.taxYear || 2026) + ": " +
+      DocChase.formatLong(DocChase.parseISODate(due)) + ".";
   }
 
   function preparerOptionsHtml(selected) {
@@ -1143,23 +1231,24 @@
     var editing = kind === "edit";
     var name = client ? client.name : "";
     var email = client ? client.email : "";
-    var filing = client ? client.filing : "1040";
     var preparer = client ? client.preparer : (defaultPreparer() || "Unassigned");
     var title = editing ? "Edit client" : "Add client";
     var submit = editing ? "Save client" : "Add client";
     var docs = editing ? "" :
       "<label>Starting missing docs<textarea id=\"client-docs\" rows=\"3\" placeholder=\"Optional. Example: W-2; Schedule K-1 from Oak Ridge LLC\"></textarea></label>" +
-      "<p class=\"quiet\">Leave this blank to use the checklist for the entity type. Separate custom items with semicolons.</p>";
+      "<p class=\"quiet\">Leave this blank to use the checklist for the selected return types. Separate custom items with semicolons. You can edit the list after the client is added.</p>";
     return "<form id=\"client-form\" action=\"#\" method=\"post\" data-mode=\"" + (editing ? "edit" : "add") + "\" data-client=\"" + esc(client ? client.id : "") + "\">" +
       "<h2 id=\"modal-title\">" + title + "</h2>" +
       "<p>" + (editing
-        ? "Update the name, email, entity type, or preparer. The checklist stays as it is."
-        : "Add one person or entity. If you leave starting documents blank, DocChase builds the list from the entity type.") + "</p>" +
+        ? "Update the name, email, return types, or preparer. The checklist stays as it is. The due date follows the earliest selected return."
+        : "Add one person or entity. Choose one or more return types. If you leave starting documents blank, DocChase builds a tax-year " + esc(state.settings.taxYear || 2026) + " checklist you can edit.") + "</p>" +
       "<label>Client name<input id=\"client-name\" type=\"text\" value=\"" + esc(name) + "\" autocomplete=\"name\"></label>" +
       "<p class=\"form-error\" id=\"client-name-error\" role=\"alert\"></p>" +
       "<label>Email<input id=\"client-email\" type=\"email\" value=\"" + esc(email) + "\" autocomplete=\"email\"></label>" +
       "<p class=\"form-error\" id=\"client-email-error\" role=\"alert\"></p>" +
-      "<label>Entity type<select id=\"client-entity\">" + entityOptionsHtml(filing) + "</select></label>" +
+      "<fieldset><legend>Return types</legend>" + returnTypeChecksHtml(selectedReturnTypes(client)) + "</fieldset>" +
+      "<p class=\"form-error\" id=\"client-return-error\" role=\"alert\"></p>" +
+      "<p class=\"quiet\" id=\"due-preview\"></p>" +
       "<label>Preparer<select id=\"client-preparer\">" + preparerOptionsHtml(preparer) + "</select></label>" +
       "<p class=\"form-error\" id=\"client-preparer-error\" role=\"alert\"></p>" +
       docs +
@@ -1173,6 +1262,7 @@
   function openAddClient() {
     ui.modalKind = "client-add";
     openModal(clientFormHtml("add"));
+    paintDuePreview();
   }
 
   function openEditClient(id) {
@@ -1180,15 +1270,18 @@
     if (!client) return;
     ui.modalKind = "client-edit";
     openModal(clientFormHtml("edit", client));
+    paintDuePreview();
   }
 
   function paintClientFormErrors(errors) {
     var nameError = document.getElementById("client-name-error");
     var emailError = document.getElementById("client-email-error");
     var preparerError = document.getElementById("client-preparer-error");
+    var returnError = document.getElementById("client-return-error");
     if (nameError) nameError.textContent = errors.name || "";
     if (emailError) emailError.textContent = errors.email || "";
     if (preparerError) preparerError.textContent = errors.preparer || "";
+    if (returnError) returnError.textContent = errors.returnTypes || "";
     var nameInput = document.getElementById("client-name");
     var emailInput = document.getElementById("client-email");
     var preparerInput = document.getElementById("client-preparer");
@@ -1201,7 +1294,7 @@
     return {
       name: (document.getElementById("client-name") || {}).value,
       email: (document.getElementById("client-email") || {}).value,
-      entityType: (document.getElementById("client-entity") || {}).value,
+      returnTypes: readReturnTypes(),
       preparer: (document.getElementById("client-preparer") || {}).value,
       customDocs: (document.getElementById("client-docs") || {}).value
     };
@@ -1459,6 +1552,7 @@
     ui.stage = "all";
     ui.preparer = "all";
     ui.openOnly = false;
+    ui.sort = "name";
     ui.reminderId = firstOpenId();
     ui.portalId = firstOpenId();
     ui.portalName = "";
@@ -1527,7 +1621,7 @@
     ui.csvParsed = null;
     openModal(
       "<h2 id=\"modal-title\">Import clients</h2>" +
-      "<p>Add people from a spreadsheet. Columns are Client Name, Email, Entity Type, Preparer, and optional Missing Docs. The file stays on this computer until you confirm.</p>" +
+      "<p>Add people from a spreadsheet. Columns are Client Name, Email, Return Type or Entity Type, Preparer, and optional Missing Docs. Separate more than one return type with a semicolon. Older files that only have Entity Type still import. The file stays on this computer until you confirm.</p>" +
       "<div class=\"modal-actions modal-actions-start\">" +
         "<button type=\"button\" class=\"btn btn-ghost\" data-action=\"download-sample-csv\">Download sample CSV</button>" +
       "</div>" +
@@ -1578,14 +1672,14 @@
       return "<tr class=\"csv-" + status + "\">" +
         "<td>" + esc(row.name || "—") + "</td>" +
         "<td>" + esc(row.email || "—") + "</td>" +
-        "<td>" + esc(row.filing || "—") + "</td>" +
+        "<td>" + esc(row.filing || "—") + "<span class=\"sub\">" + esc(row.dueDate ? DocChase.formatLong(DocChase.parseISODate(row.dueDate)) : "") + "</span></td>" +
         "<td>" + esc(row.preparer || "—") + "</td>" +
         "<td>" + (docs || "—") + "</td>" +
         "<td>" + (notes.length ? notes.map(esc).join(" ") : "Ready") + "</td></tr>";
     }).join("");
     return "<p class=\"csv-summary\">" + esc(summary) + "</p>" +
       "<div class=\"table-wrap\"><table class=\"preview-table\"><thead><tr>" +
-      "<th>Client</th><th>Email</th><th>Entity</th><th>Preparer</th><th>Checklist</th><th>Notes</th>" +
+      "<th>Client</th><th>Email</th><th>Return type</th><th>Preparer</th><th>Checklist</th><th>Notes</th>" +
       "</tr></thead><tbody>" + body + "</tbody></table></div>";
   }
 
@@ -1604,7 +1698,8 @@
     reader.onload = function () {
       ui.csvParsed = DocChase.interpretRoster(String(reader.result || ""), {
         existingEmails: existingEmails(),
-        defaultPreparer: defaultPreparer()
+        defaultPreparer: defaultPreparer(),
+        taxYear: state.settings.taxYear
       });
       paintCSVPreview();
     };
@@ -1781,6 +1876,7 @@
       ui.stage = "all";
       ui.preparer = "all";
       ui.openOnly = false;
+      ui.sort = "name";
       ui.reminderId = "";
       ui.portalId = "";
       ui.portalName = "";
@@ -1809,13 +1905,14 @@
 
   function resetDemo() {
     try { localStorage.removeItem(KEY); } catch (err) {}
-    state = cloneSeed();
+    state = DocChase.hydrateWorkspace(cloneSeed());
     persistent = canStore();
     if (persistent) save();
     ui.q = "";
     ui.stage = "all";
     ui.preparer = "all";
     ui.openOnly = false;
+    ui.sort = "name";
     ui.reminderId = firstOpenId();
     ui.portalId = firstOpenId();
     ui.portalName = "";
@@ -1913,6 +2010,9 @@
     } else if (target.id === "filter-preparer") {
       ui.preparer = target.value;
       render();
+    } else if (target.id === "filter-sort") {
+      ui.sort = target.value;
+      render();
     } else if (target.id === "filter-open") {
       ui.openOnly = target.checked;
       render();
@@ -1938,6 +2038,8 @@
       setIncludeClientLink(target.checked);
     } else if (target.name === "roster") {
       syncSetupNote();
+    } else if (target.name === "return-type") {
+      paintDuePreview();
     } else if (target.id === "portal-file") {
       var file = target.files && target.files[0];
       if (!file) return;

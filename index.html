@@ -3,19 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DocChase — Document collection for small tax firms</title>
-  <meta name="description" content="DocChase builds a per-client checklist and reminds a client only about missing documents. Start with your own client CSV, or explore the sample firm.">
+  <title>DocChase — Season planning and document collection for small tax firms</title>
+  <meta name="description" content="DocChase plans the 2026 filing season by return type and IRS due date, builds each client's checklist, and reminds them only about missing documents.">
   <link rel="canonical" href="https://shelly6243346.github.io/docchase/">
   <meta property="og:site_name" content="DocChase">
-  <meta property="og:title" content="DocChase — Document collection for small tax firms">
-  <meta property="og:description" content="Per-client checklists for small accounting and tax firms. Start with your own client CSV, or explore the sample firm. Runs in the browser.">
+  <meta property="og:title" content="DocChase — Season planning and document collection for small tax firms">
+  <meta property="og:description" content="Return-type checklists, federal due dates, and a Due soon list for small accounting and tax firms. Runs in the browser.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://shelly6243346.github.io/docchase/">
   <meta property="og:image" content="https://shelly6243346.github.io/docchase/docs/screenshot.png">
-  <meta property="og:image:alt" content="DocChase dashboard for a small tax firm, with checklist progress and the days left until the filing deadline.">
+  <meta property="og:image:alt" content="DocChase dashboard for a small tax firm, with due-soon clients, checklist progress, and days left until the next federal due date.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="DocChase — Document collection for small tax firms">
-  <meta name="twitter:description" content="Per-client checklists for small accounting and tax firms. Start with your own client CSV, or explore the sample firm. Runs in the browser.">
+  <meta name="twitter:title" content="DocChase — Season planning and document collection for small tax firms">
+  <meta name="twitter:description" content="Return-type checklists, federal due dates, and a Due soon list for small accounting and tax firms. Runs in the browser.">
   <meta name="twitter:image" content="https://shelly6243346.github.io/docchase/docs/screenshot.png">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,520;9..144,640&family=Outfit:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
@@ -46,12 +46,12 @@
       <div>
         <p class="eyebrow">For firms of 1–30 people</p>
         <h1>Stop chasing documents. Start the return.</h1>
-        <p class="hero-copy">DocChase is the document autopilot for small accounting, bookkeeping, and tax-prep firms. It builds each client's checklist from last year, reminds them only about what is still missing, and stops the moment the file arrives.</p>
+        <p class="hero-copy">DocChase is the document autopilot for small accounting, bookkeeping, and tax-prep firms. It plans the season around each client's return type and federal due date, builds the checklist, reminds them only about what is still missing, and stops the moment the file arrives.</p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="app/index.html#setup">Start with your client list</a>
           <a class="btn btn-secondary" href="app/index.html">Explore the sample firm</a>
         </div>
-        <p class="fine">Start now in the browser. Import your own client CSV, or open the fictional Oster &amp; Lane firm and click through a season. <a href="#waitlist">Join the waitlist</a> if you want a note when messages send themselves. Classification is still simulated, and this site does not send email.</p>
+        <p class="fine">Start now in the browser. Pick return types when you add a client, import a CSV, or open the fictional Oster &amp; Lane firm and click through a season. <a href="#waitlist">Join the waitlist</a> if you want a note when messages send themselves. Classification is still simulated, and this site does not send email.</p>
       </div>
       <aside class="mock" aria-label="Illustrative checklist">
         <p class="mock-kicker">Example · fictional client</p>
@@ -112,8 +112,8 @@
         </div>
         <div class="features">
           <article class="feature">
-            <h3>Per-client lists from last year</h3>
-            <p>W-2s, 1099-NEC, INT, DIV, and B, K-1s, Form 1098, property tax, charitable receipts, childcare, and the odd item that client always has. Not a master list of every form in the catalog.</p>
+            <h3>Return-type checklists for the season</h3>
+            <p>Individual 1040, Schedule C, Schedule E, 1120-S, 1065, 1120, and 990 each start with a sensible 2026 document list. The preparer can add or remove items. Last year's odd document still belongs on that client's page.</p>
           </article>
           <article class="feature">
             <h3>Reminders that list only the gaps</h3>
@@ -131,6 +131,10 @@
             <h3>A board the whole office can read</h3>
             <p>Requested, partially received, ready to prepare, in preparation, in review, waiting on client, filed. Drag a card or use Move.</p>
           </article>
+          <article class="feature">
+            <h3>Due soon, by the real federal date</h3>
+            <p>Each client gets the original due date for that return. Due soon sorts who to chase first by days left and the share of documents already in. Reminders name that date.</p>
+          </article>
         </div>
       </div>
     </section>
@@ -141,8 +145,8 @@
       <div class="steps">
         <article class="step">
           <b>01</b>
-          <h3>Build the list</h3>
-          <p>Start from last year's profile so the request matches the person, the trust, or the shop.</p>
+          <h3>Plan the return</h3>
+          <p>Choose the return types. DocChase fills the checklist and stamps the federal due date for that filing.</p>
         </article>
         <article class="step">
           <b>02</b>
@@ -218,7 +222,7 @@
         </details>
         <details>
           <summary>Can a firm start with its own clients?</summary>
-          <p>Yes. Choose Set up your firm, enter the name, optional reply-to email, tax year, filing deadline, and preparers, then start with an empty list or keep the sample clients. On Clients, Add client or Import CSV builds the roster in this browser. Export CSV downloads the outstanding documents. A client page can show one checklist snapshot from a link. Nothing is uploaded. Reset demo data in Settings restores the Oster &amp; Lane sample.</p>
+          <p>Yes. Choose Set up your firm, enter the name, optional reply-to email, tax year, filing deadline, and preparers, then start with an empty list or keep the sample clients. On Clients, Add client asks for one or more return types and builds the checklist. Import CSV accepts a Return Type column and still reads older files that only have Entity Type. Export CSV downloads the outstanding documents and due dates. A client page can show one checklist snapshot from a link. Nothing is uploaded. Reset demo data in Settings restores the Oster &amp; Lane sample.</p>
         </details>
         <details>
           <summary>Is the matching real AI?</summary>

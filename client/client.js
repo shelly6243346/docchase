@@ -10,7 +10,7 @@
   function formatDeadline(iso) {
     var date = DocChase.parseISODate(iso);
     if (isNaN(date.getTime())) return "Filing deadline not set";
-    return "Filing deadline " + DocChase.formatLong(date);
+    return "Federal due date " + DocChase.formatLong(date);
   }
 
   function fillList(listId, emptyId, items, ordered) {
