@@ -634,7 +634,10 @@ legend { padding: 0 6px; font-size: 0.86rem; font-weight: 650; color: var(--ink-
   .count { margin-left: 0; width: 100%; }
   .search { min-width: 0; flex: 1 1 100%; }
   .toolbar-actions, .sample-banner .btn, .handoff .btn, .detail-actions .btn, .checklist-tools .btn, .backup-panel .btn, .file-btn { width: 100%; }
-  .clients td[data-label="Documents"] { flex-wrap: wrap; }
+  .due-days { font-weight: 650; }
+.due-hot { color: var(--clay); }
+#client-form fieldset .checkline { width: 100%; }
+.clients td[data-label="Documents"] { flex-wrap: wrap; }
   .clients td[data-label="Documents"] .mini-bar { flex: 1 1 100%; }
   .detail-head { flex-direction: column; align-items: stretch; gap: 10px; }
   .stage-label select { width: 100%; min-width: 0; }
